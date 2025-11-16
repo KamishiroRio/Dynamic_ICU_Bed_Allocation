@@ -7,8 +7,7 @@ def filter_notes(notes_df: pd.DataFrame, admission_text_only=False) -> pd.DataFr
     their addendums. If admission_text_only is True, filter all sections that are not known at admission time.
     """
     # strip texts from leading and trailing and white spaces
-    notes_df.loc[:, "text"] = notes_df["text"].str.strip()
-    # notes_df["text"] = notes_df["text"].str.strip()
+    notes_df["text"] = notes_df["text"].str.strip()
 
     # remove entries without subject id or text
     notes_df = notes_df.dropna(subset=["subject_id", "text"])

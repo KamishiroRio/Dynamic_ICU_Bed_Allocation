@@ -203,8 +203,8 @@ def load_mimiciv_splits(data_dir, data_splits, filtered_notes, drop_icu):
         else:
             print("No correct split found. Correct split value = hosp | icu")
     #Drop ICU from Hosp split
-    if drop_icu:
-       splits['hosp'] = splits['hosp'].drop(splits['icu'].index) 
+    # if drop_icu:
+    #    splits['hosp'] = splits['hosp'].drop(splits['icu'].index) 
 
     return splits
 
@@ -264,6 +264,7 @@ def create_and_save_dataset_splits(datasets_dict, output_dir):
                 train_df.to_csv(f'{output_dir}/{split}/{task}/train.csv', index=False)
                 test_df.to_csv(f'{output_dir}/{split}/{task}/test.csv', index=False)
                 val_df.to_csv(f'{output_dir}/{split}/{task}/val.csv', index=False)
+
 def load_all_data(data_dir, splits, tasks):
     ds_dict = {}
     for split in splits:
@@ -279,27 +280,59 @@ def load_all_data(data_dir, splits, tasks):
     return ds_dict
 
 def create_patient_routing(transfers, notes, output_path):
-    admit_events = transfers[transfers.eventtype == 'admit']
+    # --- Prepare admit events ---
+    admit_events = transfers[transfers.eventtype == 'admit'][['careunit']].copy()
+    
+    # Make sure HADM_ID is the index
     admit_events.index = admit_events.index.astype(int)
-    admit_events = admit_events[['careunit']]
-    unknowns = admit_events[admit_events.careunit == 'Unknown']
-    admit_events = admit_events.drop(unknowns.index)
-    admit_events = admit_events.careunit.map(map_careunit)
-    # routing_notes = notes.merge(admit_events, how="inner", on='hadm_id')
-    routing_notes = admit_events
-    print(routing_notes.head())
-    # x = routing_notes["text"].to_numpy()
-    # y = routing_notes['careunit'].to_numpy()
-    X_train, X_test = train_test_split(routing_notes, test_size=0.3, random_state=42)
-    train_df = pd.DataFrame({"text" : X_train.tolist(), "class" : X_train.tolist()}, columns=['text', 'class'], index=routing_notes.index)
-    test_df = pd.DataFrame({"text" : X_test.tolist(), "class" : X_test.tolist()}, columns=['text', 'class'], index=routing_notes.index)
-    test_val_split = np.array_split(test_df, 2)
-    test_df = test_val_split[0]
-    val_df = test_val_split[1]
 
-    train_df.to_csv(output_path)
-    test_df.to_csv(output_path)
-    val_df.to_csv(output_path)
+    # Drop unknown careunits
+    admit_events = admit_events[admit_events.careunit != 'Unknown']
+
+    # Map careunits but KEEP DataFrame structure
+    admit_events['careunit'] = admit_events['careunit'].map(map_careunit)
+
+    # --- Prepare notes ---
+    # If notes is Series, convert to DataFrame
+    if isinstance(notes, pd.Series):
+        notes = notes.reset_index()
+        notes.columns = ['hadm_id', 'text']
+
+    # Merge: hadm_id -> admit_events.index
+    routing_notes = notes.merge(
+        admit_events,
+        how="inner",
+        left_on="hadm_id",
+        right_index=True
+    )
+
+    # Now set index explicitly to hadm_id to preserve it
+    routing_notes = routing_notes.set_index("hadm_id")
+
+    # DEBUG export
+    routing_notes.head().to_json('./routing_notes.json')
+
+    # --- Extract X and y with indices preserved ---
+    X = routing_notes["text"]
+    y = routing_notes["careunit"]
+
+    # Train-test split while keeping HADM_ID index
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.3, random_state=42
+    )
+
+    # Build DataFrames while preserving the hadm_id index
+    train_df = pd.DataFrame({"text": X_train, "class": y_train})
+    test_df = pd.DataFrame({"text": X_test, "class": y_test})
+
+    # Split test into test/val
+    test_df, val_df = np.array_split(test_df, 2)
+
+    # Save without losing index
+    os.makedirs(output_path, exist_ok=True)
+    train_df.to_csv(os.path.join(output_path, "train.csv"), index=True)
+    test_df.to_csv(os.path.join(output_path, "test.csv"), index=True)
+    val_df.to_csv(os.path.join(output_path, "val.csv"), index=True)
 
 
 def map_careunit(careunit):
@@ -364,21 +397,37 @@ def get_transfer_seq_after_ed(transfer):
 
     return transfer_sequences_with_times
 
-def load_hosp_split(data_dir, discharge):
+# def load_hosp_split(data_dir, discharge):
+#     notes = filter_notes(discharge, True)
+#     hosp_split = load_mimiciv_splits(data_dir, ["hosp"], notes, True)
+#     hosp_df = hosp_split['hosp']
+
+
+#     print(hosp_df.columns.to_list())
+
+
+def create_pr_data_csv(data_dir, split: list[str]):
+    #TODO: drop unused cols
+    transfer = pd.read_csv(data_dir + f"/{split[0]}/transfers.csv.gz", index_col="hadm_id")
+    discharge = pd.read_csv(data_dir + f"/{split[1]}/discharge.csv", index_col="hadm_id")
     notes = filter_notes(discharge, True)
-    hosp_split = load_mimiciv_splits(data_dir, ["hosp"], notes, True)
-    print(hosp_split)
+    
+    notes = notes.reset_index()  # index becomes a column
+    notes.columns = ['hadm_id', 'text']  # rename columns properly
+
+    create_patient_routing(transfer, notes, os.path.join(data_dir, 'pr'))
+
+    return
 
 if __name__ == "__main__":
     data_dir = "../../dataset"
     split = ["hosp", "note"]
 
-    # transfer = pd.read_csv(data_dir + f"/{split[0]}/transfers.csv.gz", index_col="hadm_id")
-    discharge = pd.read_csv(data_dir + f"/{split[1]}/discharge.csv", index_col="hadm_id")
-    load_hosp_split(data_dir=data_dir, discharge=discharge)
+    # load_hosp_split(data_dir=data_dir, discharge=discharge)
     # load_discharge(discharge=discharge)
    
     # transfer_seq = get_transfer_seq_after_ed(transfer)
+    create_pr_data_csv(data_dir, split=split)
 
     
 

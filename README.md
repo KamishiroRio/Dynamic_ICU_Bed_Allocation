@@ -1,4 +1,7 @@
-This is the official repository for the accepted NAACL 24 workshop submission: **Revisiting Clinical Outcome Prediction for MIMIC-IV**.
+## How to run
+- create venv with `python -m venv .venv` 
+- `source .venv/bin/activate`
+- `pip
 
 utils/data_utils.py contains the scripts to pre-process MIMIC-IV into the task specific datasets.
 bert_models.py contains the trainable BERT models for each task.
