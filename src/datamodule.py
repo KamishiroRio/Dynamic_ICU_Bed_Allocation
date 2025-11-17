@@ -73,7 +73,7 @@ class ClassifcationCollator:
 
 
 class ClassificationDataset(torch.utils.data.Dataset):
-    def __init__(self, examples, task, label_lookup, sampling_strategy: str = "random"):
+    def __init__(self, examples, label_lookup, sampling_strategy: str = "random", task="pr"):
         # tokenize admission notes
         self.task = task
         self.examples = examples
@@ -121,8 +121,8 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
     def __init__(
         self,
         use_code_descriptions: bool = False,
-        data_dir: str = "/pvc/data/mimic-iv-processed/icd10/hosp/",
-        task: str = "dia",
+        data_dir: str = "../dataset/",
+        task: str = "pr",
         batch_size: int = 32,
         eval_batch_size: int = 16,
         tokenizer_name: str = "microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract",
@@ -191,19 +191,20 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
             label_idx = {v: k for k, v in enumerate(all_labels)}
         else:
             test_data = pd.read_csv(data_dir + task + "/test.csv").rename(
-                columns={"careunit": "labels"}
+                columns={"class": "labels"}
             )
             train_data = pd.read_csv(data_dir + task + "/train.csv").rename(
-                columns={"careunit": "labels"}
+                columns={"class": "labels"}
             )
             val_data = pd.read_csv(data_dir + task + "/val.csv").rename(
-                columns={"careunit": "labels"}
+                columns={"class": "labels"}
             )
             self.training_data = train_data
             self.test_data = test_data
             self.val_data = val_data
             all_labels = list(train_data.labels.unique())
             all_labels.sort()
+            print(f'all labels: {all_labels}')
             label_idx = {v: k for k, v in enumerate(all_labels)}
 
         # build label index

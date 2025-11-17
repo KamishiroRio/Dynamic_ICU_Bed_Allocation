@@ -16,7 +16,7 @@ import torch.nn.functional as F
 
 class BertClassificationModel(pl.LightningModule):
     def __init__(self,
-                 num_classes: int = 1617,
+                 num_classes: int = 18,
                  encoder_model_name: str = "microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract",
                  warmup_steps: int = 0,
                  decay_steps: int = 50_000,
@@ -24,7 +24,7 @@ class BertClassificationModel(pl.LightningModule):
                  weight_decay: float = 0.01,
                  lr: float = 2e-5,
                  optimizer_name="adam",
-                 task: str = "dia",
+                 task: str = "pr",
                  ):
         super().__init__()
         self.encoder = AutoModel.from_pretrained(encoder_model_name)

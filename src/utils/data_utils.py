@@ -1,6 +1,6 @@
 import pandas as pd
 import argparse, logging, pickle, ast, glob
-from mimic_utils import filter_notes
+import mimic_utils
 import numpy as np
 from tqdm import tqdm
 from skmultilearn.model_selection import iterative_train_test_split
@@ -285,9 +285,10 @@ def create_patient_routing(transfers, notes, output_path):
     
     # Make sure HADM_ID is the index
     admit_events.index = admit_events.index.astype(int)
+    unknowns = admit_events[admit_events['careunit'].astype(str).str.lower() == 'unknown']
 
     # Drop unknown careunits
-    admit_events = admit_events[admit_events.careunit != 'Unknown']
+    admit_events = admit_events.drop(unknowns.index)
 
     # Map careunits but KEEP DataFrame structure
     admit_events['careunit'] = admit_events['careunit'].map(map_careunit)
@@ -397,20 +398,21 @@ def get_transfer_seq_after_ed(transfer):
 
     return transfer_sequences_with_times
 
-# def load_hosp_split(data_dir, discharge):
-#     notes = filter_notes(discharge, True)
-#     hosp_split = load_mimiciv_splits(data_dir, ["hosp"], notes, True)
-#     hosp_df = hosp_split['hosp']
 
+def create_pr_data_csv():
+    '''
+    load:
+        - `transfers.csv.gz` for transfer record
+        - `discharge.csv` for discharge summary
+    merge 2 table and export to csv file under dataset/pr 
+    '''
+    data_dir = "../../dataset"
+    split = ["hosp", "note"]
 
-#     print(hosp_df.columns.to_list())
-
-
-def create_pr_data_csv(data_dir, split: list[str]):
     #TODO: drop unused cols
     transfer = pd.read_csv(data_dir + f"/{split[0]}/transfers.csv.gz", index_col="hadm_id")
     discharge = pd.read_csv(data_dir + f"/{split[1]}/discharge.csv", index_col="hadm_id")
-    notes = filter_notes(discharge, True)
+    notes = mimic_utils.filter_notes(discharge, True)
     
     notes = notes.reset_index()  # index becomes a column
     notes.columns = ['hadm_id', 'text']  # rename columns properly
@@ -419,16 +421,5 @@ def create_pr_data_csv(data_dir, split: list[str]):
 
     return
 
-if __name__ == "__main__":
-    data_dir = "../../dataset"
-    split = ["hosp", "note"]
 
-    # load_hosp_split(data_dir=data_dir, discharge=discharge)
-    # load_discharge(discharge=discharge)
-   
-    # transfer_seq = get_transfer_seq_after_ed(transfer)
-    create_pr_data_csv(data_dir, split=split)
-
-    
-
-
+#create_pr_data_csv()

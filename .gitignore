@@ -1,3 +1,6 @@
 venv/
 __pycache__/
 *.gz
+.DS_Store
+lightning_logs/
+*.json
