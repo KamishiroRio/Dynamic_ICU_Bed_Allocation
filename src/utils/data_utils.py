@@ -370,35 +370,38 @@ def label_transfers(transfer_seq, admissions: pd.DataFrame) -> pd.DataFrame:
         ed_admission_time = transfers[0][1]
         first_careunit_after_ed = transfers[1][0]
         deathtime = admissions.loc[hadm_id]['deathtime']
-        death_in_other_ward_in_24h = deathtime <= ed_admission_time + timedelta(hours=24)
+        death_in_24h = deathtime <= ed_admission_time + timedelta(hours=24)
         
         results.append({
             "hadm_id": hadm_id,
             "careunit": first_careunit_after_ed,
             "icu_in_24h": int(went_icu_24h),
-            "death_in_24h": int(death_in_other_ward_in_24h)
+            "death_in_24h": int(death_in_24h)
         })
 
 
     result_df = pd.DataFrame(results).set_index("hadm_id")
     result_df.to_csv("./labeled_transfer_w_mort.csv")
 
-    print(result_df['careunit'].value_counts(normalize=True))
-    print(result_df['icu_in_24h'].value_counts(normalize=True))
-
     return result_df
 
+def log_statistic(result_df):
+    for col in result_df.columns:
+        print(f"\nColumn: {col}")
+        print(result_df[col].value_counts(normalize=True) * 100)
 
 
 def create_patient_routing(transfers, notes, output_path):
     admit_events = transfers.copy()
     admit_events.index = admit_events.index.astype(int)
     
+    log_statistic(admit_events)
     if isinstance(notes, pd.Series):
         notes = notes.reset_index()
         notes.columns = ['hadm_id', 'text']
 
     admit_events['class'] = admit_events.apply(map_pr_class, axis=1)
+    log_statistic(admit_events)
     # Merge: hadm_id -> admit_events.index
     routing_notes = notes.merge(
         admit_events,
@@ -423,9 +426,9 @@ def create_patient_routing(transfers, notes, output_path):
     test_df, val_df = np.array_split(test_df, 2)
 
     os.makedirs(output_path, exist_ok=True)
-    train_df.to_csv(os.path.join(output_path, "train.csv"), index=True)
-    test_df.to_csv(os.path.join(output_path, "test.csv"), index=True)
-    val_df.to_csv(os.path.join(output_path, "val.csv"), index=True)
+    # train_df.to_csv(os.path.join(output_path, "train.csv"), index=True)
+    # test_df.to_csv(os.path.join(output_path, "test.csv"), index=True)
+    # val_df.to_csv(os.path.join(output_path, "val.csv"), index=True)
 
     return 
 
@@ -449,7 +452,7 @@ def get_transfer_seq_after_ed(transfer):
     transfer_sequences_with_times = (
         ed_patient_transfers
         .groupby('hadm_id')[['careunit', 'intime']]  # <-- Select BOTH columns here
-        .apply(lambda x: list(zip(x['careunit'], pd.to_datetime(x['intime']), format='%Y-%m-%d %H:%M:%S')))
+        .apply(lambda x: list(zip(x['careunit'], pd.to_datetime(x['intime'], format='%Y-%m-%d %H:%M:%S'))))
     )
 
     return transfer_sequences_with_times
