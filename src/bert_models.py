@@ -17,7 +17,7 @@ import pandas as pd
 
 class BertClassificationModel(pl.LightningModule):
     def __init__(self,
-                 num_classes: int = 18,
+                 num_classes: int = 4,
                  encoder_model_name: str = "microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract",
                  warmup_steps: int = 0,
                  decay_steps: int = 50_000,
@@ -45,7 +45,7 @@ class BertClassificationModel(pl.LightningModule):
         self.test_output_list = []
         self.running_allocated_memory = 0
         self.running_reserved_memory = 0
-        self.class_weight = []
+        self.classes_weight = torch.tensor([0,0,0,0], dtype=torch.float32)
 
     def forward(self,
                 input_ids,
@@ -59,15 +59,16 @@ class BertClassificationModel(pl.LightningModule):
         encoded = self.encoder(batch['input_ids'], batch['attention_mask'], return_dict=True)[
             'last_hidden_state'][:, 0]
         logits = self.classification_layer(encoded)
+        device = logits.device
 
-        classes = np.unique(batch["labels"])
+        classes = np.unique(batch["labels"].cpu())
         classes_weight = compute_class_weight(
             class_weight="balanced",
             classes=classes,
-            y=batch["labels"]
+            y=batch["labels"].cpu()
         )
 
-        classes_weight = torch.tensor(classes_weight)
+        classes_weight = torch.tensor(classes_weight, device=device)
         # assign more weight to class 2 and 4
         classes_weight[1] *= 2
         classes_weight[3] *= 4
@@ -76,6 +77,7 @@ class BertClassificationModel(pl.LightningModule):
 
         if self.task in ['los', 'pr']:
             _, labels = torch.max(batch['labels'], dim=1)
+            labels = labels.to(device)
             loss = F.cross_entropy(logits, labels, weight=self.classes_weight)
         self.log("Train/Loss", loss)
         return loss
@@ -89,16 +91,17 @@ class BertClassificationModel(pl.LightningModule):
         logits = self.classification_layer(encoded)
         probs = torch.softmax(logits, dim=1)
 
-        output = {"logits": logits, "labels": batch["labels"], "probs": probs}
-
+        output = {"hadm_ids": batch["hadm_ids"], "logits": logits, "labels": batch["labels"], "probs": probs}
         self.test_output_list.append(output)
 
         return output
 
     def on_test_epoch_end(self) -> None:
+        device = self.device
         logits = torch.cat([x["logits"] for x in self.test_output_list])
-        labels = torch.cat([x["labels"] for x in self.test_output_list]).int()
+        labels = torch.cat([x["labels"] for x in self.test_output_list]).int().to(device)
         probs = torch.cat([x["probs"] for x in self.test_output_list])
+        ids = torch.cat([x["hadm_ids"] for x in self.val_output_list]).cpu()
 
         if self.task in ['los', 'pr']:
             _, labels = torch.max(labels, dim=1)
@@ -108,9 +111,9 @@ class BertClassificationModel(pl.LightningModule):
                                        task="multiclass", average='macro')
             accuracy_ = accuracy(logits, labels, task='multiclass', num_classes=self.num_classes,
                                     average='macro') 
-            loss = F.cross_entropy(logits, labels, weight=self.classes_weight)
+            loss = F.cross_entropy(logits, labels, weight=self.classes_weight.to(device))
         
-        self._store_pred(labels=labels, probs=probs, dataset_name="test")
+        self._store_pred(ids=ids, labels=labels, probs=probs, dataset_name="test")
      
         self.log("Test/loss", loss)
         self.log("Test/AUROC", auroc_)
@@ -123,17 +126,18 @@ class BertClassificationModel(pl.LightningModule):
             'last_hidden_state'][:, 0]
         logits = self.classification_layer(encoded)
         probs = torch.softmax(logits, dim=1)
-        output = {"logits": logits, "labels": batch["labels"], "probs": probs}
+        output = {"hadm_ids": batch["hadm_ids"], "logits": logits, "labels": batch["labels"], "probs": probs}
 
         self.val_output_list.append(output)
 
         return output
     
     def on_validation_epoch_end(self) -> None:
+        device = self.device
         logits = torch.cat([x["logits"] for x in self.val_output_list])
-        labels = torch.cat([x["labels"] for x in self.val_output_list]).int()
-        probs = torch.cat([x["probs"] for x in self.test_output_list])
-   
+        labels = torch.cat([x["labels"] for x in self.val_output_list]).int().to(device)
+        probs = torch.cat([x["probs"] for x in self.val_output_list])
+        ids = torch.cat([x["hadm_ids"] for x in self.val_output_list]).cpu()
 
         if self.task in ['los', 'pr']:
             _, labels = torch.max(labels, dim=1)
@@ -143,10 +147,10 @@ class BertClassificationModel(pl.LightningModule):
                                        task="multiclass", average='macro')
             accuracy_ = accuracy(logits, labels, task='multiclass', num_classes=self.num_classes,
                                     average='macro') 
-            loss = F.cross_entropy(logits, labels, weight=self.classes_weight)
+            loss = F.cross_entropy(logits, labels, weight=self.classes_weight.to(device))
         
         # ray.util.pdb.set_trace()
-        self._store_pred(labels=labels, probs=probs, dataset_name="val")
+        self._store_pred(ids=ids, labels=labels, probs=probs, dataset_name="val")
         
         self.log("Val/loss", loss)
         self.log("Val/AUROC", auroc_)
@@ -185,14 +189,16 @@ class BertClassificationModel(pl.LightningModule):
 
         return [optimizer], [scheduler]
     
-    def _store_pred(ids, labels, probs, dataset_name = "train"):
+    def _store_pred(self, ids, labels, probs, dataset_name = "train"):
         # Convert to CPU numpy
         probs_np = probs.cpu().numpy()
         labels_np = labels.cpu().numpy()
 
         # Build dataframe
-        df = pd.DataFrame(probs_np, columns=[f"class_{i}_prob" for i in range(self.num_classes)])
+        df = pd.DataFrame(probs_np, columns=[f"class_{i + 1}_prob" for i in range(self.num_classes)])
         df["true_label"] = labels_np
+        df["hadm_id"] = ids
+        df.set_index("hadm_id")
 
         # Save CSV
         output_dir = f"./model_ouput/{dataset_name}"

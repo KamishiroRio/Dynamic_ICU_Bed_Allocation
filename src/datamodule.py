@@ -32,6 +32,9 @@ class ClassifcationCollator:
         sample_ids = (
             [str(x["sample_id"]) for x in data] if self.task in ["dia", "pro"] else None
         )
+
+        hadm_ids = torch.tensor([x["hadm_id"] for x in data])
+
         tokenized = self.tokenizer(
             admission_notes,
             padding=False,
@@ -69,6 +72,7 @@ class ClassifcationCollator:
             "lengths": lengths,
             "tokens": tokens,
             "sample_ids": sample_ids,
+            "hadm_ids": hadm_ids
         }
 
 
@@ -114,6 +118,7 @@ class ClassificationDataset(torch.utils.data.Dataset):
             return {
                 "text": note,
                 "labels": label_arr,
+                "hadm_id": example["hadm_id"]
             }
 
 
@@ -159,7 +164,6 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
                     all_labels = pickle.load(f)
             label_idx = {v: k for k, v in enumerate(all_labels)}
             
-            training_data["hadm_id"] = training_data.index
             self.training_data = training_data[
                 ["text", "labels", "hadm_id"]
             ].reset_index(drop=True)
