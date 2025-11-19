@@ -3,6 +3,9 @@
 - `source .venv/bin/activate`
 - `pip install -r requirements.txt`
 
+## Run model
+python3 main.py fit --model.num_classes=4
+
 # File structure:
 ## Structure
 

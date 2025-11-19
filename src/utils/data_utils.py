@@ -401,6 +401,7 @@ def create_patient_routing(transfers, notes, output_path):
         notes.columns = ['hadm_id', 'text']
 
     admit_events['class'] = admit_events.apply(map_pr_class, axis=1)
+    # admit_events.to_csv('./map_4_classes.csv')
     log_statistic(admit_events)
     # Merge: hadm_id -> admit_events.index
     routing_notes = notes.merge(

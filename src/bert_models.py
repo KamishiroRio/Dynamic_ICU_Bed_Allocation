@@ -11,9 +11,9 @@ import transformers
 from transformers import AutoModelForSequenceClassification, BertForSequenceClassification, BertModel, AutoModel
 from torchmetrics.functional.retrieval import retrieval_recall, retrieval_precision
 import torch.nn.functional as F
-from sklearn.utils.class_weight import compute_class_weight
 import numpy as np
 import pandas as pd
+import json
 
 class BertClassificationModel(pl.LightningModule):
     def __init__(self,
@@ -26,10 +26,12 @@ class BertClassificationModel(pl.LightningModule):
                  lr: float = 2e-5,
                  optimizer_name="adam",
                  task: str = "pr",
+                 class_weights=None
                  ):
         super().__init__()
         self.encoder = AutoModel.from_pretrained(encoder_model_name)
         self.encoder.pooler = None
+        self.encoder.train()
         self.task = task
         self.num_classes = num_classes
         self.classification_layer = torch.nn.Linear(768, num_classes)
@@ -45,7 +47,6 @@ class BertClassificationModel(pl.LightningModule):
         self.test_output_list = []
         self.running_allocated_memory = 0
         self.running_reserved_memory = 0
-        self.classes_weight = torch.tensor([0,0,0,0], dtype=torch.float32)
 
     def forward(self,
                 input_ids,
@@ -56,29 +57,17 @@ class BertClassificationModel(pl.LightningModule):
         return logits
 
     def training_step(self, batch, batch_idx):
+        print(f'training use class weight: {self.trainer.datamodule.classes_weight}')
+
         encoded = self.encoder(batch['input_ids'], batch['attention_mask'], return_dict=True)[
             'last_hidden_state'][:, 0]
         logits = self.classification_layer(encoded)
         device = logits.device
 
-        classes = np.unique(batch["labels"].cpu())
-        classes_weight = compute_class_weight(
-            class_weight="balanced",
-            classes=classes,
-            y=batch["labels"].cpu()
-        )
-
-        classes_weight = torch.tensor(classes_weight, device=device)
-        # assign more weight to class 2 and 4
-        classes_weight[1] *= 2
-        classes_weight[3] *= 4
-
-        self.classes_weight = classes_weight
-
         if self.task in ['los', 'pr']:
             _, labels = torch.max(batch['labels'], dim=1)
             labels = labels.to(device)
-            loss = F.cross_entropy(logits, labels, weight=self.classes_weight)
+            loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
         self.log("Train/Loss", loss)
         return loss
 
@@ -103,6 +92,8 @@ class BertClassificationModel(pl.LightningModule):
         probs = torch.cat([x["probs"] for x in self.test_output_list])
         ids = torch.cat([x["hadm_ids"] for x in self.val_output_list]).cpu()
 
+        print(f'testing use class weight: {self.trainer.datamodule.classes_weight}')
+
         if self.task in ['los', 'pr']:
             _, labels = torch.max(labels, dim=1)
             auroc_ = auroc_f(logits, labels, num_classes=self.num_classes, 
@@ -111,7 +102,7 @@ class BertClassificationModel(pl.LightningModule):
                                        task="multiclass", average='macro')
             accuracy_ = accuracy(logits, labels, task='multiclass', num_classes=self.num_classes,
                                     average='macro') 
-            loss = F.cross_entropy(logits, labels, weight=self.classes_weight.to(device))
+            loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
         
         self._store_pred(ids=ids, labels=labels, probs=probs, dataset_name="test")
      
@@ -147,7 +138,7 @@ class BertClassificationModel(pl.LightningModule):
                                        task="multiclass", average='macro')
             accuracy_ = accuracy(logits, labels, task='multiclass', num_classes=self.num_classes,
                                     average='macro') 
-            loss = F.cross_entropy(logits, labels, weight=self.classes_weight.to(device))
+            loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
         
         # ray.util.pdb.set_trace()
         self._store_pred(ids=ids, labels=labels, probs=probs, dataset_name="val")
@@ -195,7 +186,7 @@ class BertClassificationModel(pl.LightningModule):
         labels_np = labels.cpu().numpy()
 
         # Build dataframe
-        df = pd.DataFrame(probs_np, columns=[f"class_{i + 1}_prob" for i in range(self.num_classes)])
+        df = pd.DataFrame(probs_np, columns=[f"class_{i}_prob" for i in range(self.num_classes)])
         df["true_label"] = labels_np
         df["hadm_id"] = ids
         df.set_index("hadm_id")

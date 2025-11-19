@@ -3,6 +3,7 @@ import random
 from typing import Optional
 import csv
 import lightning.pytorch as pl
+from sklearn.utils import compute_class_weight
 import torch
 from torch.utils.data import DataLoader
 from transformers import AutoTokenizer, DistilBertTokenizerFast
@@ -10,6 +11,9 @@ import numpy as np
 import ast
 import pandas as pd
 import pickle
+import os
+
+os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
 class ClassifcationCollator:
     def __init__(
@@ -208,8 +212,18 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
             self.val_data = val_data
             all_labels = list(train_data.labels.unique())
             all_labels.sort()
-            print(f'all labels: {all_labels}')
+            
             label_idx = {v: k for k, v in enumerate(all_labels)}
+            training_data_labels = [x for x in train_data.labels]
+
+            classes_weight = compute_class_weight(
+                class_weight="balanced",
+                classes=np.array(all_labels), # unique classes 
+                y=training_data_labels # actual classes for all data
+            )
+
+            self.classes_weight = classes_weight
+            print(f"store classes_weight: {classes_weight}")
 
         # build label index
         self.label_idx = label_idx
@@ -221,6 +235,7 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
         self.task = task
         self.sampling_strategy = sampling_strategy
         self.val_sampling_strategy = val_sampling_strategy
+
 
     def setup(self, stage: Optional[str] = None):
         mimic_train = ClassificationDataset(
