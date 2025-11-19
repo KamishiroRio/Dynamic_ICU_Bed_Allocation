@@ -222,7 +222,7 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
                 y=training_data_labels # actual classes for all data
             )
 
-            self.classes_weight = classes_weight
+            self.classes_weight = torch.tensor(classes_weight, dtype=torch.float32)
             print(f"store classes_weight: {classes_weight}")
 
         # build label index
