@@ -10,6 +10,8 @@ from datetime import datetime
 import math
 import os
 import matplotlib.pyplot as plt
+import re
+
 
 def match_label_to_distribution_class(labels, borders) -> pd.DataFrame:
     DIST_CLASSES = ["short_head", "middle_body", "long_tail"]
@@ -279,86 +281,8 @@ def load_all_data(data_dir, splits, tasks):
                         ds_dict[split][task][name] = df
     return ds_dict
 
-def create_patient_routing(transfers, notes, output_path):
-    # --- Prepare admit events ---
-    admit_events = transfers[transfers.eventtype == 'admit'][['careunit']].copy()
-    
-    # Make sure HADM_ID is the index
-    admit_events.index = admit_events.index.astype(int)
-    unknowns = admit_events[admit_events['careunit'].astype(str).str.lower() == 'unknown']
-
-    # Drop unknown careunits
-    admit_events = admit_events.drop(unknowns.index)
-
-    # Map careunits but KEEP DataFrame structure
-    admit_events['careunit'] = admit_events['careunit'].map(map_careunit)
-
-    # --- Prepare notes ---
-    # If notes is Series, convert to DataFrame
-    if isinstance(notes, pd.Series):
-        notes = notes.reset_index()
-        notes.columns = ['hadm_id', 'text']
-
-    # Merge: hadm_id -> admit_events.index
-    routing_notes = notes.merge(
-        admit_events,
-        how="inner",
-        left_on="hadm_id",
-        right_index=True
-    )
-
-    # Now set index explicitly to hadm_id to preserve it
-    routing_notes = routing_notes.set_index("hadm_id")
-
-    # DEBUG export
-    routing_notes.head().to_json('./routing_notes.json')
-
-    # --- Extract X and y with indices preserved ---
-    X = routing_notes["text"]
-    y = routing_notes["careunit"]
-
-    # Train-test split while keeping HADM_ID index
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.3, random_state=42
-    )
-
-    # Build DataFrames while preserving the hadm_id index
-    train_df = pd.DataFrame({"text": X_train, "class": y_train})
-    test_df = pd.DataFrame({"text": X_test, "class": y_test})
-
-    # Split test into test/val
-    test_df, val_df = np.array_split(test_df, 2)
-
-    # Save without losing index
-    os.makedirs(output_path, exist_ok=True)
-    train_df.to_csv(os.path.join(output_path, "train.csv"), index=True)
-    test_df.to_csv(os.path.join(output_path, "test.csv"), index=True)
-    val_df.to_csv(os.path.join(output_path, "val.csv"), index=True)
 
 
-def map_careunit(careunit):
-    surgery = ['Med/Surg', 'Surgery', 'Medical/Surgical (Gynecology)','Med/Surg/GYN', 'Surgery/Pancreatic/Biliary/Bariatric', 'Surgery/Trauma', 'Med/Surg/Trauma','Cardiology Surgery Intermediate', 'Cardiac Surgery', 'Thoracic Surgery', 'PACU']
-    labor_delivery = ['Labor & Delivery', 'Obstetrics (Postpartum & Antepartum)', 'Obstetrics Postpartum' ,'Obstetrics Antepartum']
-    cardiology = [ 'Cardiology', 'Medicine/Cardiology Intermediate', 'Medicine/Cardiology']
-    oncology = ['Hematology/Oncology', 'Hematology/Oncology Intermediate']
-    observation = ['Emergency Department Observation', 'Observation']
-    neurology = ['Neurology', 'Neuro Intermediate','Neuro Stepdown']
-
-    if careunit in surgery:
-        careunit = "surgery"
-    elif careunit in labor_delivery:
-        careunit = 'obstetrics'
-    elif careunit in cardiology:
-        careunit = 'cardiology'
-    elif careunit in oncology:
-        careunit = 'oncology'
-    elif careunit in observation:
-        careunit = 'observation'
-    elif careunit in neurology:
-        careunit = 'neurology'
-    else:
-        careunit = careunit.lower()
-    return careunit
 def create_mp_data(data_dict):
     for module, data in data_dict.items():
         data = data.drop(data[data.text.str.contains('patient passed away')].index)
@@ -376,11 +300,114 @@ def create_mp_data(data_dict):
         val_df = test_val_split[1]
         
 
-# ======================================================
+# ===========================================================================================
+from datetime import timedelta
+icu_pattern = r"icu"
+
+def map_careunit(careunit):
+    surgery = ['Med/Surg', 'Surgery', 'Medical/Surgical (Gynecology)','Med/Surg/GYN', 'Surgery/Pancreatic/Biliary/Bariatric', 'Surgery/Trauma', 'Med/Surg/Trauma','Cardiology Surgery Intermediate', 'Cardiac Surgery', 'Thoracic Surgery', 'PACU']
+    labor_delivery = ['Labor & Delivery', 'Obstetrics (Postpartum & Antepartum)', 'Obstetrics Postpartum' ,'Obstetrics Antepartum']
+    cardiology = [ 'Cardiology', 'Medicine/Cardiology Intermediate', 'Medicine/Cardiology']
+    oncology = ['Hematology/Oncology', 'Hematology/Oncology Intermediate']
+    observation = ['Emergency Department Observation', 'Observation']
+    neurology = ['Neurology', 'Neuro Intermediate','Neuro Stepdown']
+
+    if re.search(icu_pattern, careunit, re.IGNORECASE):
+        careunit = 'icu'
+    if careunit in surgery:
+        careunit = "surgery"
+    elif careunit in labor_delivery:
+        careunit = 'obstetrics'
+    elif careunit in cardiology:
+        careunit = 'cardiology'
+    elif careunit in oncology:
+        careunit = 'oncology'
+    elif careunit in observation:
+        careunit = 'observation'
+    elif careunit in neurology:
+        careunit = 'neurology'
+    else:
+        careunit = careunit.lower()
+    return careunit
+
+def icu_in_24h(transfer_seq: list[tuple]) -> list[bool]:
+    first_admit_time = transfer_seq[0][1]
+    return any(re.search(icu_pattern, cu) and time <= first_admit_time + timedelta(hours=24)
+               for cu, time in transfer_seq)
+
+def label_transfers(transfer_seq) -> pd.DataFrame:
+    '''
+        add label:
+        - ICU within 24 hr: 0 or 1
+        - mortality within 24 hr: 0 or 1
+    '''
+    results = []
+
+    for hadm_id, transfers in transfer_seq.items():
+        went_icu_24h = icu_in_24h(transfers)
+        first_careunit_after_ed = transfers[1][0]
+        
+        results.append({
+            "hadm_id": hadm_id,
+            "careunit": first_careunit_after_ed,
+            "icu_in_24h": int(went_icu_24h)
+        })
+    
+    result_df = pd.DataFrame(results).set_index("hadm_id")
+    result_df.to_csv("./labeled_transfer.csv")
+    return result_df
+
+
+
+def create_patient_routing(transfers, notes, output_path):
+    admit_events = transfers[transfers.eventtype == 'admit'][['careunit']].copy()
+    
+    admit_events.index = admit_events.index.astype(int)
+    unknowns = admit_events[admit_events['careunit'].astype(str).str.lower() == 'unknown']
+
+    # Drop unknown careunits
+    admit_events = admit_events.drop(unknowns.index)
+    admit_events['careunit'] = admit_events['careunit'].map(map_careunit)
+
+    if isinstance(notes, pd.Series):
+        notes = notes.reset_index()
+        notes.columns = ['hadm_id', 'text']
+
+    # Merge: hadm_id -> admit_events.index
+    routing_notes = notes.merge(
+        admit_events,
+        how="inner",
+        left_on="hadm_id",
+        right_index=True
+    )
+
+    routing_notes = routing_notes.set_index("hadm_id")
+
+    # --- Extract X and y with indices preserved ---
+    X = routing_notes["text"]
+    y = routing_notes["careunit"]
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.3, random_state=42
+    )
+
+    train_df = pd.DataFrame({"text": X_train, "class": y_train})
+    test_df = pd.DataFrame({"text": X_test, "class": y_test})
+
+    test_df, val_df = np.array_split(test_df, 2)
+
+    os.makedirs(output_path, exist_ok=True)
+    train_df.to_csv(os.path.join(output_path, "train.csv"), index=True)
+    test_df.to_csv(os.path.join(output_path, "test.csv"), index=True)
+    val_df.to_csv(os.path.join(output_path, "val.csv"), index=True)
+
+    return 
+
 def get_transfer_seq_after_ed(transfer):
+    sorted_transfers = transfer.copy()
     sorted_transfers = transfer.sort_values(by=['hadm_id', 'intime'])
-    is_discharge_event = transfer['eventtype'] == 'discharge'
-    transfer.loc[is_discharge_event, 'careunit'] = 'Discharge'
+    is_discharge_event = sorted_transfers['eventtype'] == 'discharge'
+    sorted_transfers.loc[is_discharge_event, 'careunit'] = 'Discharge'
 
     first_transfer = sorted_transfers.groupby('hadm_id').head(1)
     ED_UNITS = ['Emergency Department'] # Adjust this list if other ED units exist in your data
@@ -388,12 +415,15 @@ def get_transfer_seq_after_ed(transfer):
     ed_admissions_df = first_transfer[first_transfer['careunit'].isin(ED_UNITS)]
 
     ed_hadm_ids = ed_admissions_df.index.unique() # Since transfers is indexed by hadm_id
-    ed_patient_transfers = transfer[transfer.index.isin(ed_hadm_ids)]
+    ed_patient_transfers = sorted_transfers[sorted_transfers.index.isin(ed_hadm_ids)]
+
+    # ed_patient_transfers.to_csv('./ed_patient_transfers.csv')
+    ed_patient_transfers['careunit'] = ed_patient_transfers['careunit'].apply(map_careunit)
 
     transfer_sequences_with_times = (
         ed_patient_transfers
         .groupby('hadm_id')[['careunit', 'intime']]  # <-- Select BOTH columns here
-        .apply(lambda x: list(zip(x['careunit'], x['intime'])))
+        .apply(lambda x: list(zip(x['careunit'], pd.to_datetime(x['intime']))))
     )
 
     return transfer_sequences_with_times
@@ -417,9 +447,12 @@ def create_pr_data_csv():
     notes = notes.reset_index()  # index becomes a column
     notes.columns = ['hadm_id', 'text']  # rename columns properly
 
-    create_patient_routing(transfer, notes, os.path.join(data_dir, 'pr'))
+    transfer_seq = get_transfer_seq_after_ed(transfer)
+    labeled_t = label_transfers(transfer_seq=transfer_seq)
+
+    #create_patient_routing(transfer, notes, os.path.join(data_dir, 'pr'))
 
     return
 
 
-#create_pr_data_csv()
+create_pr_data_csv()
