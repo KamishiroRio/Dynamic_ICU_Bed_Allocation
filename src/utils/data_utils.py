@@ -360,15 +360,9 @@ def label_transfers(transfer_seq) -> pd.DataFrame:
 
 
 def create_patient_routing(transfers, notes, output_path):
-    admit_events = transfers[transfers.eventtype == 'admit'][['careunit']].copy()
-    
+    admit_events = transfers.copy()
     admit_events.index = admit_events.index.astype(int)
-    unknowns = admit_events[admit_events['careunit'].astype(str).str.lower() == 'unknown']
-
-    # Drop unknown careunits
-    admit_events = admit_events.drop(unknowns.index)
-    admit_events['careunit'] = admit_events['careunit'].map(map_careunit)
-
+    
     if isinstance(notes, pd.Series):
         notes = notes.reset_index()
         notes.columns = ['hadm_id', 'text']
@@ -385,14 +379,18 @@ def create_patient_routing(transfers, notes, output_path):
 
     # --- Extract X and y with indices preserved ---
     X = routing_notes["text"]
-    y = routing_notes["careunit"]
+    y = routing_notes[["careunit", "icu_in_24h"]]
 
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=0.3, random_state=42
     )
 
-    train_df = pd.DataFrame({"text": X_train, "class": y_train})
-    test_df = pd.DataFrame({"text": X_test, "class": y_test})
+    # train_df = pd.DataFrame({"text": X_train, "class": y_train})
+    # test_df = pd.DataFrame({"text": X_test, "class": y_test})
+    # keep all columns
+    train_df = pd.concat([X_train, y_train], axis=1)
+    test_df = pd.concat([X_test, y_test], axis=1)
+
 
     test_df, val_df = np.array_split(test_df, 2)
 
@@ -450,7 +448,7 @@ def create_pr_data_csv():
     transfer_seq = get_transfer_seq_after_ed(transfer)
     labeled_t = label_transfers(transfer_seq=transfer_seq)
 
-    #create_patient_routing(transfer, notes, os.path.join(data_dir, 'pr'))
+    create_patient_routing(labeled_t, notes, os.path.join(data_dir, 'pr'))
 
     return
 
