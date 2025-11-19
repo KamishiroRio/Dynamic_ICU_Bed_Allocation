@@ -5,7 +5,7 @@ from datamodule import MIMICClassificationDataModule
 
 def main():
     LightningCLI(
-        BertClassificationModel,
+        BertClassificationModel(num_classes=4),
         MIMICClassificationDataModule,
         save_config_callback=None,   # optional
     )

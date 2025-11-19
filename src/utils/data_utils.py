@@ -330,31 +330,62 @@ def map_careunit(careunit):
         careunit = careunit.lower()
     return careunit
 
-def icu_in_24h(transfer_seq: list[tuple]) -> list[bool]:
-    first_admit_time = transfer_seq[0][1]
-    return any(re.search(icu_pattern, cu) and time <= first_admit_time + timedelta(hours=24)
-               for cu, time in transfer_seq)
+def map_pr_class(row: pd.Series) -> int:
+    if re.search(icu_pattern, row['careunit']):
+        return 1
+    elif row['icu_in_24h']:
+        return 2
+    else:
+        # assigned to other wards within 24h 
+        if not row['death_in_24h']:
+            return 3
+        else: 
+            return 4
+    
 
-def label_transfers(transfer_seq) -> pd.DataFrame:
+def icu_in_24h_after_other_wards(transfer_seq: list[tuple]) -> bool:
+    ed_admission_time = transfer_seq[0][1]
+    first_cu_after_ed = transfer_seq[1][0]
+    
+    # Skip if first transfer is already ICU
+    if re.search(icu_pattern, first_cu_after_ed):
+        return False
+
+    return any(
+        re.search(icu_pattern, cu) and (time <= ed_admission_time + timedelta(hours=24))
+        for cu, time in transfer_seq[1:]  # skip first transfer
+    )
+
+def label_transfers(transfer_seq, admissions: pd.DataFrame) -> pd.DataFrame:
     '''
         add label:
         - ICU within 24 hr: 0 or 1
         - mortality within 24 hr: 0 or 1
     '''
     results = []
+    admissions['deathtime'] = pd.to_datetime(admissions['deathtime'], format='%Y-%m-%d %H:%M:%S')
 
     for hadm_id, transfers in transfer_seq.items():
-        went_icu_24h = icu_in_24h(transfers)
+        went_icu_24h = icu_in_24h_after_other_wards(transfers)
+        ed_admission_time = transfers[0][1]
         first_careunit_after_ed = transfers[1][0]
+        deathtime = admissions.loc[hadm_id]['deathtime']
+        death_in_other_ward_in_24h = deathtime <= ed_admission_time + timedelta(hours=24)
         
         results.append({
             "hadm_id": hadm_id,
             "careunit": first_careunit_after_ed,
-            "icu_in_24h": int(went_icu_24h)
+            "icu_in_24h": int(went_icu_24h),
+            "death_in_24h": int(death_in_other_ward_in_24h)
         })
-    
+
+
     result_df = pd.DataFrame(results).set_index("hadm_id")
-    result_df.to_csv("./labeled_transfer.csv")
+    result_df.to_csv("./labeled_transfer_w_mort.csv")
+
+    print(result_df['careunit'].value_counts(normalize=True))
+    print(result_df['icu_in_24h'].value_counts(normalize=True))
+
     return result_df
 
 
@@ -367,10 +398,11 @@ def create_patient_routing(transfers, notes, output_path):
         notes = notes.reset_index()
         notes.columns = ['hadm_id', 'text']
 
+    admit_events['class'] = admit_events.apply(map_pr_class, axis=1)
     # Merge: hadm_id -> admit_events.index
     routing_notes = notes.merge(
         admit_events,
-        how="inner",
+        how="inner", # only keep hadm_id present in BOTH tables
         left_on="hadm_id",
         right_index=True
     )
@@ -379,18 +411,14 @@ def create_patient_routing(transfers, notes, output_path):
 
     # --- Extract X and y with indices preserved ---
     X = routing_notes["text"]
-    y = routing_notes[["careunit", "icu_in_24h"]]
+    y = routing_notes["class"]
 
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=0.3, random_state=42
     )
 
-    # train_df = pd.DataFrame({"text": X_train, "class": y_train})
-    # test_df = pd.DataFrame({"text": X_test, "class": y_test})
-    # keep all columns
-    train_df = pd.concat([X_train, y_train], axis=1)
-    test_df = pd.concat([X_test, y_test], axis=1)
-
+    train_df = pd.DataFrame({"text": X_train, "class": y_train})
+    test_df = pd.DataFrame({"text": X_test, "class": y_test})
 
     test_df, val_df = np.array_split(test_df, 2)
 
@@ -421,7 +449,7 @@ def get_transfer_seq_after_ed(transfer):
     transfer_sequences_with_times = (
         ed_patient_transfers
         .groupby('hadm_id')[['careunit', 'intime']]  # <-- Select BOTH columns here
-        .apply(lambda x: list(zip(x['careunit'], pd.to_datetime(x['intime']))))
+        .apply(lambda x: list(zip(x['careunit'], pd.to_datetime(x['intime']), format='%Y-%m-%d %H:%M:%S')))
     )
 
     return transfer_sequences_with_times
@@ -440,13 +468,14 @@ def create_pr_data_csv():
     #TODO: drop unused cols
     transfer = pd.read_csv(data_dir + f"/{split[0]}/transfers.csv.gz", index_col="hadm_id")
     discharge = pd.read_csv(data_dir + f"/{split[1]}/discharge.csv", index_col="hadm_id")
+    admissions = pd.read_csv(data_dir + f"/{split[0]}/admissions.csv.gz", index_col="hadm_id")
     notes = mimic_utils.filter_notes(discharge, True)
     
     notes = notes.reset_index()  # index becomes a column
     notes.columns = ['hadm_id', 'text']  # rename columns properly
 
     transfer_seq = get_transfer_seq_after_ed(transfer)
-    labeled_t = label_transfers(transfer_seq=transfer_seq)
+    labeled_t = label_transfers(transfer_seq=transfer_seq, admissions=admissions)
 
     create_patient_routing(labeled_t, notes, os.path.join(data_dir, 'pr'))
 
