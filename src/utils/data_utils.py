@@ -426,9 +426,9 @@ def create_patient_routing(transfers, notes, output_path):
     test_df, val_df = np.array_split(test_df, 2)
 
     os.makedirs(output_path, exist_ok=True)
-    # train_df.to_csv(os.path.join(output_path, "train.csv"), index=True)
-    # test_df.to_csv(os.path.join(output_path, "test.csv"), index=True)
-    # val_df.to_csv(os.path.join(output_path, "val.csv"), index=True)
+    train_df.to_csv(os.path.join(output_path, "train.csv"), index=True)
+    test_df.to_csv(os.path.join(output_path, "test.csv"), index=True)
+    val_df.to_csv(os.path.join(output_path, "val.csv"), index=True)
 
     return 
 

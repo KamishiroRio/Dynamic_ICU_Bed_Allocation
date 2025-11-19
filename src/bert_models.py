@@ -13,6 +13,7 @@ from torchmetrics.functional.retrieval import retrieval_recall, retrieval_precis
 import torch.nn.functional as F
 from sklearn.utils.class_weight import compute_class_weight
 import numpy as np
+import pandas as pd
 
 class BertClassificationModel(pl.LightningModule):
     def __init__(self,
@@ -86,16 +87,19 @@ class BertClassificationModel(pl.LightningModule):
         encoded = self.encoder(batch['input_ids'], batch['attention_mask'], return_dict=True)[
             'last_hidden_state'][:, 0]
         logits = self.classification_layer(encoded)
+        probs = torch.softmax(logits, dim=1)
 
-        self.test_output_list.append(
-            {"logits": logits, "labels": batch["labels"]})
+        output = {"logits": logits, "labels": batch["labels"], "probs": probs}
 
-        return {"logits": logits,
-                "labels": batch["labels"], }
+        self.test_output_list.append(output)
+
+        return output
 
     def on_test_epoch_end(self) -> None:
         logits = torch.cat([x["logits"] for x in self.test_output_list])
         labels = torch.cat([x["labels"] for x in self.test_output_list]).int()
+        probs = torch.cat([x["probs"] for x in self.test_output_list])
+
         if self.task in ['los', 'pr']:
             _, labels = torch.max(labels, dim=1)
             auroc_ = auroc_f(logits, labels, num_classes=self.num_classes, 
@@ -105,26 +109,31 @@ class BertClassificationModel(pl.LightningModule):
             accuracy_ = accuracy(logits, labels, task='multiclass', num_classes=self.num_classes,
                                     average='macro') 
             loss = F.cross_entropy(logits, labels, weight=self.classes_weight)
+        
+        self._store_pred(labels=labels, probs=probs, dataset_name="test")
      
         self.log("Test/loss", loss)
         self.log("Test/AUROC", auroc_)
         self.log("Test/A_PREC", mean_precision_)
+
         self.test_output_list = list()
 
     def validation_step(self, batch, batch_idx, **kwargs):
         encoded = self.encoder(batch['input_ids'], batch['attention_mask'], return_dict=True)[
             'last_hidden_state'][:, 0]
         logits = self.classification_layer(encoded)
+        probs = torch.softmax(logits, dim=1)
+        output = {"logits": logits, "labels": batch["labels"], "probs": probs}
 
-        self.val_output_list.append(
-            {"logits": logits, "labels": batch["labels"]})
+        self.val_output_list.append(output)
 
-        return {"logits": logits,
-                "labels": batch["labels"], }
+        return output
     
     def on_validation_epoch_end(self) -> None:
         logits = torch.cat([x["logits"] for x in self.val_output_list])
         labels = torch.cat([x["labels"] for x in self.val_output_list]).int()
+        probs = torch.cat([x["probs"] for x in self.test_output_list])
+   
 
         if self.task in ['los', 'pr']:
             _, labels = torch.max(labels, dim=1)
@@ -137,7 +146,7 @@ class BertClassificationModel(pl.LightningModule):
             loss = F.cross_entropy(logits, labels, weight=self.classes_weight)
         
         # ray.util.pdb.set_trace()
-    
+        self._store_pred(labels=labels, probs=probs, dataset_name="val")
         
         self.log("Val/loss", loss)
         self.log("Val/AUROC", auroc_)
@@ -175,3 +184,19 @@ class BertClassificationModel(pl.LightningModule):
         }
 
         return [optimizer], [scheduler]
+    
+    def _store_pred(ids, labels, probs, dataset_name = "train"):
+        # Convert to CPU numpy
+        probs_np = probs.cpu().numpy()
+        labels_np = labels.cpu().numpy()
+
+        # Build dataframe
+        df = pd.DataFrame(probs_np, columns=[f"class_{i}_prob" for i in range(self.num_classes)])
+        df["true_label"] = labels_np
+
+        # Save CSV
+        output_dir = f"./model_ouput/{dataset_name}"
+        os.makedirs(output_dir, exist_ok=True)
+        output_path = os.path.join(output_dir, "predictions.csv")
+        df.to_csv(output_path, index=False)
+        print(f"Saved {dataset_name} predictions to: {output_path}")
