@@ -302,7 +302,10 @@ def create_mp_data(data_dict):
 
 # ===========================================================================================
 from datetime import timedelta
-icu_pattern = r"icu"
+icu_pattern = r"icu|ccu"
+
+def is_icu(careunit):
+    return re.search(icu_pattern, careunit, re.IGNORECASE)
 
 def map_careunit(careunit):
     surgery = ['Med/Surg', 'Surgery', 'Medical/Surgical (Gynecology)','Med/Surg/GYN', 'Surgery/Pancreatic/Biliary/Bariatric', 'Surgery/Trauma', 'Med/Surg/Trauma','Cardiology Surgery Intermediate', 'Cardiac Surgery', 'Thoracic Surgery', 'PACU']
@@ -312,7 +315,7 @@ def map_careunit(careunit):
     observation = ['Emergency Department Observation', 'Observation']
     neurology = ['Neurology', 'Neuro Intermediate','Neuro Stepdown']
 
-    if re.search(icu_pattern, careunit, re.IGNORECASE):
+    if is_icu(careunit):
         careunit = 'icu'
     if careunit in surgery:
         careunit = "surgery"
@@ -331,7 +334,7 @@ def map_careunit(careunit):
     return careunit
 
 def map_pr_class(row: pd.Series) -> int:
-    if re.search(icu_pattern, row['careunit']):
+    if is_icu(row['careunit']):
         return 1
     elif row['icu_in_24h']:
         return 2
@@ -348,11 +351,11 @@ def icu_in_24h_after_other_wards(transfer_seq: list[tuple]) -> bool:
     first_cu_after_ed = transfer_seq[1][0]
     
     # Skip if first transfer is already ICU
-    if re.search(icu_pattern, first_cu_after_ed):
+    if is_icu(first_cu_after_ed):
         return False
 
     return any(
-        re.search(icu_pattern, cu) and (time <= ed_admission_time + timedelta(hours=24))
+        is_icu(cu) and (time <= ed_admission_time + timedelta(hours=24))
         for cu, time in transfer_seq[1:]  # skip first transfer
     )
 
@@ -401,7 +404,8 @@ def create_patient_routing(transfers, notes, output_path):
         notes.columns = ['hadm_id', 'text']
 
     admit_events['class'] = admit_events.apply(map_pr_class, axis=1)
-    # admit_events.to_csv('./map_4_classes.csv')
+    admit_events.to_csv('./map_classes.csv')
+    
     log_statistic(admit_events)
     # Merge: hadm_id -> admit_events.index
     routing_notes = notes.merge(
@@ -447,7 +451,7 @@ def get_transfer_seq_after_ed(transfer):
     ed_hadm_ids = ed_admissions_df.index.unique() # Since transfers is indexed by hadm_id
     ed_patient_transfers = sorted_transfers[sorted_transfers.index.isin(ed_hadm_ids)]
 
-    # ed_patient_transfers.to_csv('./ed_patient_transfers.csv')
+    ed_patient_transfers.to_csv('./ed_patient_transfers.csv')
     ed_patient_transfers['careunit'] = ed_patient_transfers['careunit'].apply(map_careunit)
 
     transfer_sequences_with_times = (
