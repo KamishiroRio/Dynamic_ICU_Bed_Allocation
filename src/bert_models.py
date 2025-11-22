@@ -11,12 +11,13 @@ import transformers
 from transformers import AutoModelForSequenceClassification, BertForSequenceClassification, BertModel, AutoModel
 from torchmetrics.functional.retrieval import retrieval_recall, retrieval_precision
 import torch.nn.functional as F
-
-
+import numpy as np
+import pandas as pd
+import json
 
 class BertClassificationModel(pl.LightningModule):
     def __init__(self,
-                 num_classes: int = 18,
+                 num_classes: int = 4,
                  encoder_model_name: str = "microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract",
                  warmup_steps: int = 0,
                  decay_steps: int = 50_000,
@@ -25,10 +26,12 @@ class BertClassificationModel(pl.LightningModule):
                  lr: float = 2e-5,
                  optimizer_name="adam",
                  task: str = "pr",
+                 class_weights=None
                  ):
         super().__init__()
         self.encoder = AutoModel.from_pretrained(encoder_model_name)
         self.encoder.pooler = None
+        self.encoder.train()
         self.task = task
         self.num_classes = num_classes
         self.classification_layer = torch.nn.Linear(768, num_classes)
@@ -54,14 +57,17 @@ class BertClassificationModel(pl.LightningModule):
         return logits
 
     def training_step(self, batch, batch_idx):
+        print(f'training use class weight: {self.trainer.datamodule.classes_weight}')
+
         encoded = self.encoder(batch['input_ids'], batch['attention_mask'], return_dict=True)[
             'last_hidden_state'][:, 0]
         logits = self.classification_layer(encoded)
-        if self.task in ['dia', 'pro', 'mp']:
-            loss = F.binary_cross_entropy_with_logits(logits, batch['labels'])
-        elif self.task in ['los', 'pr']:
+        device = logits.device
+
+        if self.task in ['los', 'pr']:
             _, labels = torch.max(batch['labels'], dim=1)
-            loss = F.cross_entropy(logits, labels)
+            labels = labels.to(device)
+            loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
         self.log("Train/Loss", loss)
         return loss
 
@@ -72,16 +78,22 @@ class BertClassificationModel(pl.LightningModule):
         encoded = self.encoder(batch['input_ids'], batch['attention_mask'], return_dict=True)[
             'last_hidden_state'][:, 0]
         logits = self.classification_layer(encoded)
+        probs = torch.softmax(logits, dim=1)
 
-        self.test_output_list.append(
-            {"logits": logits, "labels": batch["labels"]})
+        output = {"hadm_ids": batch["hadm_ids"], "logits": logits, "labels": batch["labels"], "probs": probs}
+        self.test_output_list.append(output)
 
-        return {"logits": logits,
-                "labels": batch["labels"], }
+        return output
 
     def on_test_epoch_end(self) -> None:
+        device = self.device
         logits = torch.cat([x["logits"] for x in self.test_output_list])
-        labels = torch.cat([x["labels"] for x in self.test_output_list]).int()
+        labels = torch.cat([x["labels"] for x in self.test_output_list]).int().to(device)
+        probs = torch.cat([x["probs"] for x in self.test_output_list])
+        ids = torch.cat([x["hadm_ids"] for x in self.val_output_list]).cpu()
+
+        print(f'testing use class weight: {self.trainer.datamodule.classes_weight}')
+
         if self.task in ['los', 'pr']:
             _, labels = torch.max(labels, dim=1)
             auroc_ = auroc_f(logits, labels, num_classes=self.num_classes, 
@@ -90,59 +102,35 @@ class BertClassificationModel(pl.LightningModule):
                                        task="multiclass", average='macro')
             accuracy_ = accuracy(logits, labels, task='multiclass', num_classes=self.num_classes,
                                     average='macro') 
-            loss = F.cross_entropy(logits, labels)
-        else:
-            mask = ((labels.sum(dim=0) > 0) +
-                    (labels.sum(dim=0) == len(labels)))
-            filtered_target = labels[:, mask]
-            filtered_preds = torch.sigmoid(logits[:, mask])
-
-            auroc = torchmetrics.AUROC(num_labels=len(filtered_target.T),
-                                    task="multilabel",
-                                    average='macro')
-
-            mean_precision = torchmetrics.AveragePrecision(num_labels=len(filtered_target.T),
-                                                        task="multilabel",
-                                                        average='macro')
-            auroc_ = auroc(filtered_preds, filtered_target)
-            mean_precision_ = mean_precision(filtered_preds, filtered_target)
-            loss = F.binary_cross_entropy_with_logits(logits, labels.float())
-
+            loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
         
+        self._store_pred(ids=ids, labels=labels, probs=probs, dataset_name="test")
+     
         self.log("Test/loss", loss)
         self.log("Test/AUROC", auroc_)
         self.log("Test/A_PREC", mean_precision_)
+
         self.test_output_list = list()
 
     def validation_step(self, batch, batch_idx, **kwargs):
         encoded = self.encoder(batch['input_ids'], batch['attention_mask'], return_dict=True)[
             'last_hidden_state'][:, 0]
         logits = self.classification_layer(encoded)
+        probs = torch.softmax(logits, dim=1)
+        output = {"hadm_ids": batch["hadm_ids"], "logits": logits, "labels": batch["labels"], "probs": probs}
 
-        self.val_output_list.append(
-            {"logits": logits, "labels": batch["labels"]})
+        self.val_output_list.append(output)
 
-        return {"logits": logits,
-                "labels": batch["labels"], }
+        return output
     
     def on_validation_epoch_end(self) -> None:
+        device = self.device
         logits = torch.cat([x["logits"] for x in self.val_output_list])
-        labels = torch.cat([x["labels"] for x in self.val_output_list]).int()
-        if self.task in ['dia', 'pro']: 
-            mask = ((labels.sum(dim=0) > 0) +
-                    (labels.sum(dim=0) == len(labels)))
-            filtered_target = labels[:, mask]
-            filtered_preds = torch.sigmoid(logits[:, mask])
-            auroc_ = auroc_f(filtered_preds, filtered_target, num_labels=len(
-                    filtered_target.T), task="multilabel", average='macro')
-            # tt_auroc = tt_auroc(torch.sigmoid(logits), labels)
+        labels = torch.cat([x["labels"] for x in self.val_output_list]).int().to(device)
+        probs = torch.cat([x["probs"] for x in self.val_output_list])
+        ids = torch.cat([x["hadm_ids"] for x in self.val_output_list]).cpu()
 
-            mean_precision = average_precision(filtered_preds, filtered_target,num_labels=len(
-                    filtered_target.T), task="multilabel", average='macro')
-            accuracy_ = accuracy(filtered_preds, filtered_target, task='multilabel', num_labels=len(
-                    filtered_target.T), average='macro') 
-            loss = F.binary_cross_entropy_with_logits(logits, labels.float())
-        elif self.task in ['los', 'pr']:
+        if self.task in ['los', 'pr']:
             _, labels = torch.max(labels, dim=1)
             auroc_ = auroc_f(logits, labels, num_classes=self.num_classes, 
                                        task="multiclass", average='macro')
@@ -150,17 +138,10 @@ class BertClassificationModel(pl.LightningModule):
                                        task="multiclass", average='macro')
             accuracy_ = accuracy(logits, labels, task='multiclass', num_classes=self.num_classes,
                                     average='macro') 
-            loss = F.cross_entropy(logits, labels)
-        elif self.task in ['mp']:
-            auroc_ = auroc_f(logits, labels, num_classes=self.num_classes, 
-                                       task="binary", average='macro')
-            mean_precision = average_precision(logits, labels, num_classes=self.num_classes, 
-                                       task="binary", average='macro')
-            accuracy_ = accuracy(logits, labels, task='binary', num_classes=self.num_classes,
-                                    average='macro') 
-            loss = F.binary_cross_entropy_with_logits(logits, labels.float())
+            loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
+        
         # ray.util.pdb.set_trace()
-    
+        self._store_pred(ids=ids, labels=labels, probs=probs, dataset_name="val")
         
         self.log("Val/loss", loss)
         self.log("Val/AUROC", auroc_)
@@ -198,3 +179,21 @@ class BertClassificationModel(pl.LightningModule):
         }
 
         return [optimizer], [scheduler]
+    
+    def _store_pred(self, ids, labels, probs, dataset_name = "train"):
+        # Convert to CPU numpy
+        probs_np = probs.cpu().numpy()
+        labels_np = labels.cpu().numpy()
+
+        # Build dataframe
+        df = pd.DataFrame(probs_np, columns=[f"class_{i}_prob" for i in range(self.num_classes)])
+        df["true_label"] = labels_np
+        df["hadm_id"] = ids
+        df.set_index("hadm_id")
+
+        # Save CSV
+        output_dir = f"./model_ouput/{dataset_name}"
+        os.makedirs(output_dir, exist_ok=True)
+        output_path = os.path.join(output_dir, "predictions.csv")
+        df.to_csv(output_path, index=False)
+        print(f"Saved {dataset_name} predictions to: {output_path}")
