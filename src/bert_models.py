@@ -57,7 +57,7 @@ class BertClassificationModel(pl.LightningModule):
         return logits
 
     def training_step(self, batch, batch_idx):
-        print(f'training use class weight: {self.trainer.datamodule.classes_weight}')
+        # print(f'training use class weight: {self.trainer.datamodule.classes_weight}')
 
         encoded = self.encoder(batch['input_ids'], batch['attention_mask'], return_dict=True)[
             'last_hidden_state'][:, 0]
