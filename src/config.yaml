@@ -1,0 +1,28 @@
+seed_everything: 42 
+
+trainer:
+  max_epochs: 100 
+  
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.EarlyStopping
+      init_args:
+        monitor: 'Val/A_PREC'
+        patience: 5
+        mode: 'max'
+        
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        monitor: 'Val/A_PREC'
+        mode: 'max'
+        save_top_k: 1
+        filename: 'best-auroc-{epoch:02d}-{step}'
+
+model:
+  # Parameters for BertClassificationModel
+  num_classes: 4
+
+data:
+  batch_size: 50
+  eval_batch_size: 50
+  sampling_strategy: 'weighted' 
+  val_sampling_strategy: 'random'
