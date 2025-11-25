@@ -491,3 +491,23 @@ def create_pr_data_csv():
 
 
 create_pr_data_csv()
+
+#======================================================================
+def misclassified_ratio(prediction: pd.DataFrame, num_classes=4):
+    counts = prediction['true_label'].value_counts()
+    class_cols = [f'class_{i}_prob' for i in range(num_classes)]
+
+    pred_class = prediction[class_cols].idxmax(axis=1).str.extract("(\d+)").astype(int)[0]
+
+    for i in range(num_classes):
+        misclassified = prediction[(prediction['true_label'] == i) & (pred_class != i)]
+
+        total = counts.get(i, 0)
+        
+        print(f'class {i} has {misclassified.shape[0]} misclassified out of {total} samples')
+
+        if total > 0:
+            print(f'misclassified ratio: {misclassified.shape[0] / total:.4f}')
+        else:
+            print("misclassified ratio: N/A (class not present)")
+
