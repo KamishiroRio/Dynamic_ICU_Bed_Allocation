@@ -81,7 +81,7 @@ class ClassifcationCollator:
 
 
 class ClassificationDataset(torch.utils.data.Dataset):
-    def __init__(self, examples, label_lookup, sampling_strategy: str = "random", task="pr"):
+    def __init__(self, examples, label_lookup, sampling_strategy: str = "weighted", task="pr"):
         # tokenize admission notes
         self.task = task
         self.examples = examples
@@ -136,7 +136,7 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
         eval_batch_size: int = 16,
         tokenizer_name: str = "microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract",
         num_workers: int = 8,
-        sampling_strategy: str = "random",
+        sampling_strategy: str = "weighted",
         val_sampling_strategy: str = "random",
         max_seq_len: int = 512,
         test_file=None,
@@ -215,15 +215,28 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
             
             label_idx = {v: k for k, v in enumerate(all_labels)}
             training_data_labels = [x for x in train_data.labels]
+            
 
-            classes_weight = compute_class_weight(
-                class_weight="balanced",
-                classes=np.array(all_labels), # unique classes 
-                y=training_data_labels # actual classes for all data
-            )
+            # classes_weight = compute_class_weight(
+            #     class_weight="balanced",
+            #     classes=np.array(all_labels), # unique classes 
+            #     y=training_data_labels # actual classes for all data
+            # )
+
+            #TODO: replace hardcoded value
+            classes_weight = torch.tensor([0.002, 0.012, 0.0003, 0.675])
+            # counts = torch.tensor(class_counts, dtype=torch.float)
+            # # avoid division by zero
+            # counts = counts + 1e-8
+
+            # inv = 1.0 / counts
+            # self.inverse_class_freq = inv / inv.sum()
+
+
 
             self.classes_weight = torch.tensor(classes_weight, dtype=torch.float32)
-            print(f"store classes_weight: {classes_weight}")
+            rounded = torch.round(self.classes_weight, decimals=2)
+            print(f"store classes_weight: {rounded}")
 
         # build label index
         self.label_idx = label_idx

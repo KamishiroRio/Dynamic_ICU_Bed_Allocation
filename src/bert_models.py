@@ -15,6 +15,8 @@ import numpy as np
 import pandas as pd
 import json
 
+from loss import FocalLoss
+
 class BertClassificationModel(pl.LightningModule):
     def __init__(self,
                  num_classes: int = 4,
@@ -26,7 +28,6 @@ class BertClassificationModel(pl.LightningModule):
                  lr: float = 2e-5,
                  optimizer_name="adam",
                  task: str = "pr",
-                 class_weights=None
                  ):
         super().__init__()
         self.encoder = AutoModel.from_pretrained(encoder_model_name)
@@ -47,6 +48,8 @@ class BertClassificationModel(pl.LightningModule):
         self.test_output_list = []
         self.running_allocated_memory = 0
         self.running_reserved_memory = 0
+        self.criterion = FocalLoss(gamma=2.0, reduction='mean')
+        self.best_score = 0
 
     def forward(self,
                 input_ids,
@@ -67,12 +70,11 @@ class BertClassificationModel(pl.LightningModule):
         if self.task in ['los', 'pr']:
             _, labels = torch.max(batch['labels'], dim=1)
             labels = labels.to(device)
-            loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
+            #loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
+            loss = self.criterion(logits, labels, alpha=self.trainer.datamodule.classes_weight.to(device))
+            
         self.log("Train/Loss", loss)
         return loss
-
-#    def on_train_epoch_end(self) -> None:
-#        torch.cuda.empty_cache()
 
     def test_step(self, batch, batch_idx, **kwargs):
         encoded = self.encoder(batch['input_ids'], batch['attention_mask'], return_dict=True)[
@@ -102,9 +104,13 @@ class BertClassificationModel(pl.LightningModule):
                                        task="multiclass", average='macro')
             accuracy_ = accuracy(logits, labels, task='multiclass', num_classes=self.num_classes,
                                     average='macro') 
-            loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
-        
-        self._store_pred(ids=ids, labels=labels, probs=probs, dataset_name="test")
+            #loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
+            loss = self.criterion(logits, labels, alpha=self.trainer.datamodule.classes_weight.to(device))
+
+        if mean_precision_ > self.best_score:
+            self._store_pred(ids=ids, labels=labels, probs=probs, dataset_name="test")
+            self.best_score = mean_precision_
+            print(f'save best model with {mean_precision_}')
      
         self.log("Test/loss", loss)
         self.log("Test/AUROC", auroc_)
@@ -138,10 +144,14 @@ class BertClassificationModel(pl.LightningModule):
                                        task="multiclass", average='macro')
             accuracy_ = accuracy(logits, labels, task='multiclass', num_classes=self.num_classes,
                                     average='macro') 
-            loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
+            # loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
+            loss = self.criterion(logits, labels, alpha=self.trainer.datamodule.classes_weight.to(device))
+
         
-        # ray.util.pdb.set_trace()
-        self._store_pred(ids=ids, labels=labels, probs=probs, dataset_name="val")
+        if mean_precision > self.best_score:
+            self._store_pred(ids=ids, labels=labels, probs=probs, dataset_name="val")
+            self.best_score = mean_precision
+            print(f'save best model with {mean_precision}')
         
         self.log("Val/loss", loss)
         self.log("Val/AUROC", auroc_)
@@ -192,8 +202,14 @@ class BertClassificationModel(pl.LightningModule):
         df.set_index("hadm_id")
 
         # Save CSV
-        output_dir = f"./model_ouput/{dataset_name}"
+        output_dir = f"./model_output/{dataset_name}"
         os.makedirs(output_dir, exist_ok=True)
-        output_path = os.path.join(output_dir, "predictions.csv")
+        try:
+            config = self.trainer.lightning_module.hparams
+            filename = config['trainer']['callbacks'][1]['init_args']['filename']
+        except Exception as e:
+            filename = ""
+
+        output_path = os.path.join(output_dir, filename, "predictions.csv")
         df.to_csv(output_path, index=False)
         print(f"Saved {dataset_name} predictions to: {output_path}")

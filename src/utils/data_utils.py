@@ -1,6 +1,6 @@
 import pandas as pd
 import argparse, logging, pickle, ast, glob
-import mimic_utils
+from . import mimic_utils
 import numpy as np
 from tqdm import tqdm
 from skmultilearn.model_selection import iterative_train_test_split
@@ -490,7 +490,7 @@ def create_pr_data_csv():
     return
 
 
-create_pr_data_csv()
+# create_pr_data_csv()
 
 #======================================================================
 def misclassified_ratio(prediction: pd.DataFrame, num_classes=4):
@@ -501,7 +501,6 @@ def misclassified_ratio(prediction: pd.DataFrame, num_classes=4):
 
     for i in range(num_classes):
         misclassified = prediction[(prediction['true_label'] == i) & (pred_class != i)]
-
         total = counts.get(i, 0)
         
         print(f'class {i} has {misclassified.shape[0]} misclassified out of {total} samples')
