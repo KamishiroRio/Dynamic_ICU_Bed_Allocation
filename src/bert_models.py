@@ -7,6 +7,7 @@ import torchmetrics
 from torchmetrics.functional.classification.auroc import _multilabel_auroc_compute
 from torchmetrics.functional.classification import auroc as auroc_f
 from torchmetrics.functional.classification import average_precision, accuracy
+from torchmetrics.classification import MulticlassAveragePrecision
 import transformers
 from transformers import AutoModelForSequenceClassification, BertForSequenceClassification, BertModel, AutoModel
 from torchmetrics.functional.retrieval import retrieval_recall, retrieval_precision
@@ -14,26 +15,26 @@ import torch.nn.functional as F
 import numpy as np
 import pandas as pd
 import json
+from lightning.pytorch.callbacks import ModelCheckpoint
 
 from loss import FocalLoss
 
 class BertClassificationModel(pl.LightningModule):
     def __init__(self,
-                 num_classes: int = 4,
-                 encoder_model_name: str = "microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract",
-                 warmup_steps: int = 0,
-                 decay_steps: int = 50_000,
-                 num_training_steps: int = 50_000,
-                 weight_decay: float = 0.01,
-                 lr: float = 2e-5,
-                 optimizer_name="adam",
-                 task: str = "pr",
+                 num_classes,
+                 encoder_model_name,
+                 warmup_steps,
+                 decay_steps,
+                 num_training_steps,
+                 weight_decay,
+                 optimizer_name,
+                 criterion_name,
+                 freeze_bert
                  ):
         super().__init__()
+        self.save_hyperparameters()
         self.encoder = AutoModel.from_pretrained(encoder_model_name)
         self.encoder.pooler = None
-        self.encoder.train()
-        self.task = task
         self.num_classes = num_classes
         self.classification_layer = torch.nn.Linear(768, num_classes)
         self.warmup_steps = warmup_steps
@@ -41,15 +42,23 @@ class BertClassificationModel(pl.LightningModule):
         self.num_training_steps = num_training_steps
         self.weight_decay = weight_decay
         self.optimizer_name = optimizer_name
-        self.lr = lr
         self.auroc = None
         self.mean_precision = None
         self.val_output_list = []
         self.test_output_list = []
         self.running_allocated_memory = 0
         self.running_reserved_memory = 0
-        self.criterion = FocalLoss(gamma=2.0, reduction='mean')
         self.best_score = 0
+        self.a_prec_list = []
+        self.a_prec_metric = MulticlassAveragePrecision(num_classes=self.num_classes, average='none') # for plotting score for each class
+        self.criterion_name = criterion_name
+        self.is_focal = criterion_name == 'focal'
+        self.lr = 1e-4 if self.is_focal else 2e-5
+
+        self.criterion = FocalLoss(gamma=2.0, reduction='mean') if self.is_focal else None
+
+        if not freeze_bert:
+            self.encoder.train()
 
     def forward(self,
                 input_ids,
@@ -58,20 +67,25 @@ class BertClassificationModel(pl.LightningModule):
             'last_hidden_state'][:, 0]
         logits = self.classification_layer(encoded)
         return logits
+    
+    def on_fit_start(self) -> None:
+        print(self.hparams)        
+        return super().on_fit_start()
 
     def training_step(self, batch, batch_idx):
         # print(f'training use class weight: {self.trainer.datamodule.classes_weight}')
-
         encoded = self.encoder(batch['input_ids'], batch['attention_mask'], return_dict=True)[
             'last_hidden_state'][:, 0]
         logits = self.classification_layer(encoded)
         device = logits.device
 
-        if self.task in ['los', 'pr']:
-            _, labels = torch.max(batch['labels'], dim=1)
-            labels = labels.to(device)
-            #loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
-            loss = self.criterion(logits, labels, alpha=self.trainer.datamodule.classes_weight.to(device))
+        _, labels = torch.max(batch['labels'], dim=1)
+        labels = labels.to(device)
+
+        if self.is_focal:
+            loss = self.criterion(logits, labels)
+        else:
+            loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
             
         self.log("Train/Loss", loss)
         return loss
@@ -86,7 +100,7 @@ class BertClassificationModel(pl.LightningModule):
         self.test_output_list.append(output)
 
         return output
-
+    
     def on_test_epoch_end(self) -> None:
         device = self.device
         logits = torch.cat([x["logits"] for x in self.test_output_list])
@@ -94,23 +108,26 @@ class BertClassificationModel(pl.LightningModule):
         probs = torch.cat([x["probs"] for x in self.test_output_list])
         ids = torch.cat([x["hadm_ids"] for x in self.val_output_list]).cpu()
 
-        print(f'testing use class weight: {self.trainer.datamodule.classes_weight}')
 
-        if self.task in ['los', 'pr']:
-            _, labels = torch.max(labels, dim=1)
-            auroc_ = auroc_f(logits, labels, num_classes=self.num_classes, 
-                                       task="multiclass", average='macro')
-            mean_precision_ = average_precision(logits, labels, num_classes=self.num_classes, 
-                                       task="multiclass", average='macro')
-            accuracy_ = accuracy(logits, labels, task='multiclass', num_classes=self.num_classes,
-                                    average='macro') 
-            #loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
-            loss = self.criterion(logits, labels, alpha=self.trainer.datamodule.classes_weight.to(device))
+        _, labels = torch.max(labels, dim=1)
+        auroc_ = auroc_f(logits, labels, num_classes=self.num_classes, 
+                                    task="multiclass", average='macro')
+        mean_precision_ = average_precision(logits, labels, num_classes=self.num_classes, 
+                                    task="multiclass", average='macro')
+        accuracy_ = accuracy(logits, labels, task='multiclass', num_classes=self.num_classes,
+                                average='macro') 
+        if self.is_focal:
+            loss = self.criterion(logits, labels)
+        else:
+            loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
 
-        if mean_precision_ > self.best_score:
+        if mean_precision_ > self.best_score: # type: ignore
             self._store_pred(ids=ids, labels=labels, probs=probs, dataset_name="test")
             self.best_score = mean_precision_
             print(f'save best model with {mean_precision_}')
+
+        # store a_prec score for each class
+        self.a_prec_list.append(self.a_prec_metric(logits, labels).detach().cpu())
      
         self.log("Test/loss", loss)
         self.log("Test/AUROC", auroc_)
@@ -136,22 +153,27 @@ class BertClassificationModel(pl.LightningModule):
         probs = torch.cat([x["probs"] for x in self.val_output_list])
         ids = torch.cat([x["hadm_ids"] for x in self.val_output_list]).cpu()
 
-        if self.task in ['los', 'pr']:
-            _, labels = torch.max(labels, dim=1)
-            auroc_ = auroc_f(logits, labels, num_classes=self.num_classes, 
-                                       task="multiclass", average='macro')
-            mean_precision = average_precision(logits, labels, num_classes=self.num_classes, 
-                                       task="multiclass", average='macro')
-            accuracy_ = accuracy(logits, labels, task='multiclass', num_classes=self.num_classes,
-                                    average='macro') 
-            # loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
-            loss = self.criterion(logits, labels, alpha=self.trainer.datamodule.classes_weight.to(device))
+        _, labels = torch.max(labels, dim=1)
+        auroc_ = auroc_f(logits, labels, num_classes=self.num_classes, 
+                                    task="multiclass", average='macro')
+        mean_precision = average_precision(logits, labels, num_classes=self.num_classes, 
+                                    task="multiclass", average='macro')
+        accuracy_ = accuracy(logits, labels, task='multiclass', num_classes=self.num_classes,
+                                average='macro') 
+        
+        if self.is_focal:
+            loss = self.criterion(logits, labels)
+        else:
+            loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
 
         
         if mean_precision > self.best_score:
             self._store_pred(ids=ids, labels=labels, probs=probs, dataset_name="val")
             self.best_score = mean_precision
             print(f'save best model with {mean_precision}')
+        
+        self.a_prec_list.append(self.a_prec_metric(logits, labels).detach().cpu())
+        self.plot_curve()
         
         self.log("Val/loss", loss)
         self.log("Val/AUROC", auroc_)
@@ -203,13 +225,35 @@ class BertClassificationModel(pl.LightningModule):
 
         # Save CSV
         output_dir = f"./model_output/{dataset_name}"
-        os.makedirs(output_dir, exist_ok=True)
+        self.filename = ""
         try:
-            config = self.trainer.lightning_module.hparams
-            filename = config['trainer']['callbacks'][1]['init_args']['filename']
+     
+            if self.trainer.logger.version:
+                self.filename = self.trainer.logger.version
+    
+  
         except Exception as e:
-            filename = ""
+            print(e)
+        
+        full_path = os.path.join(output_dir, self.filename) if self.filename else output_dir
+        os.makedirs(full_path, exist_ok=True)
 
-        output_path = os.path.join(output_dir, filename, "predictions.csv")
+
+        output_path = os.path.join(full_path, "predictions.csv")
         df.to_csv(output_path, index=False)
         print(f"Saved {dataset_name} predictions to: {output_path}")
+
+    def plot_curve(self):
+        if not len(self.a_prec_list): return
+        fig, ax = self.a_prec_metric.plot(self.a_prec_list)
+
+        ax.set_title("Average Precision per Class")
+        fig.savefig(f"{self.filename}_ap_plot.png")
+        return
+    
+    def teardown(self, stage: str) -> None:
+        try:
+            self.plot_curve()
+        except Exception as e:
+            print(e)
+        return super().teardown(stage)

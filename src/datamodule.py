@@ -19,24 +19,21 @@ class ClassifcationCollator:
     def __init__(
         self,
         tokenizer: AutoTokenizer,
-        task: str,
         max_seq_len: int = 512,
         all_examples_with_null: bool = False,
+
     ):
         self.tokenizer = tokenizer
         self.max_seq_len = max_seq_len
         self.all_examples_with_null = all_examples_with_null
-        self.task = task
+        
 
     def __call__(self, data):
         admission_notes = [x["text"] for x in data]
 
         labels = torch.stack([x["labels"] for x in data])
 
-        sample_ids = (
-            [str(x["sample_id"]) for x in data] if self.task in ["dia", "pro"] else None
-        )
-
+      
         hadm_ids = torch.tensor([x["hadm_id"] for x in data])
 
         tokenized = self.tokenizer(
@@ -75,15 +72,13 @@ class ClassifcationCollator:
             "token_type_ids": token_type_ids,
             "lengths": lengths,
             "tokens": tokens,
-            "sample_ids": sample_ids,
             "hadm_ids": hadm_ids
         }
 
 
 class ClassificationDataset(torch.utils.data.Dataset):
-    def __init__(self, examples, label_lookup, sampling_strategy: str = "weighted", task="pr"):
+    def __init__(self, examples, label_lookup, sampling_strategy: str = "weighted"):
         # tokenize admission notes
-        self.task = task
         self.examples = examples
         self.label_lookup = label_lookup
         self.inverse_label_lookup = {v: k for k, v in label_lookup.items()}
@@ -97,33 +92,14 @@ class ClassificationDataset(torch.utils.data.Dataset):
         example = self.examples.loc[idx]
         note = example["text"]
         labels = example["labels"]
-        if self.task in ["dia", "pro"]:
-            sample_id = example["hadm_id"]
-            # hadm_id = example['hadm_id']
-            label_ids = [self.label_lookup[x] for x in labels]
-            label_idxs = torch.tensor([int(x) for x in label_ids])
-            labels = torch.zeros(len(self.label_lookup), dtype=torch.float32)
-            labels[label_idxs] = 1
-            return {"text": note, "labels": labels, "sample_id": sample_id}
-        elif self.task in ["los", "mp"]:
-            label_arr = (
-                torch.zeros(4, dtype=torch.float32)
-                if self.task == "los"
-                else torch.zeros(2, dtype=torch.float32)
-            )
-            label_arr[labels] = 1
-            return {
-                "text": note,
-                "labels": label_arr,
-            }
-        elif self.task in ['pr']:
-            label_arr = torch.zeros(len(self.label_lookup), dtype=torch.float32)
-            label_arr[self.label_lookup[labels]] = 1
-            return {
-                "text": note,
-                "labels": label_arr,
-                "hadm_id": example["hadm_id"]
-            }
+
+        label_arr = torch.zeros(len(self.label_lookup), dtype=torch.float32)
+        label_arr[self.label_lookup[labels]] = 1
+        return {
+            "text": note,
+            "labels": label_arr,
+            "hadm_id": example["hadm_id"]
+        }
 
 
 class MIMICClassificationDataModule(pl.LightningDataModule):
@@ -139,111 +115,55 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
         sampling_strategy: str = "weighted",
         val_sampling_strategy: str = "random",
         max_seq_len: int = 512,
-        test_file=None,
-        train_file=None,
-        val_file=None,
-        all_labels_path=None,
     ):
         super().__init__()
 
-        if task in ["dia", "pro"]:
-            test_data = pd.read_csv(data_dir + task + "/test_fold_1_simplified_true.csv", index_col="index")
-            #test_data = pd.read_csv(test_file, index_col="index")
-            test_data.labels = test_data.labels.map(lambda x: ast.literal_eval(x))
-            validation_data = pd.read_csv(data_dir + task + "/dev_fold_1_simplified_true.csv", index_col="index")
-            #validation_data = pd.read_csv(val_file, index_col="index")
-            validation_data.labels = validation_data.labels.map(lambda x: ast.literal_eval(x))
-            training_data = pd.read_csv(data_dir + task + "/train_fold_1_simplified_true.csv", index_col="index")
-            #training_data = pd.read_csv(train_file, index_col="index")
-            training_data.labels = training_data.labels.map(
-                lambda x: ast.literal_eval(x)
-            )
-            if not all_labels_path:
-                all_labels_path = data_dir + task + "/sorted_labels_simplified.txt"
-                with open(data_dir + task + "/sorted_labels_simplified.txt") as f:
-                    all_labels = f.read()
-                all_labels = all_labels.split(",")
-            else:
-                with open(all_labels_path, "rb") as f:
-                    all_labels = pickle.load(f)
-            label_idx = {v: k for k, v in enumerate(all_labels)}
-            
-            self.training_data = training_data[
-                ["text", "labels", "hadm_id"]
-            ].reset_index(drop=True)
-            test_data["hadm_id"] = test_data.index
-            self.test_data = test_data[["text", "labels", "hadm_id"]].reset_index(
-                drop=True
-            )
-            validation_data["hadm_id"] = validation_data.index
-            self.val_data = validation_data[["text", "labels", "hadm_id"]].reset_index(
-                drop=True
-            )
-            self.use_code_descriptions = use_code_descriptions
+        test_data = pd.read_csv(data_dir + task + "/test.csv").rename(
+            columns={"class": "labels"}
+        )
+        train_data = pd.read_csv(data_dir + task + "/train.csv").rename(
+            columns={"class": "labels"}
+        )
+        val_data = pd.read_csv(data_dir + task + "/val.csv").rename(
+            columns={"class": "labels"}
+        )
+        self.training_data = train_data
+        self.test_data = test_data
+        self.val_data = val_data
+        all_labels = list(train_data.labels.unique())
+        all_labels.sort()
+        
+        label_idx = {v: k for k, v in enumerate(all_labels)}
+        training_data_labels = [x for x in train_data.labels]
+        
+        # sklearn util
+        # classes_weight = compute_class_weight(
+        #     class_weight="balanced",
+        #     classes=np.array(all_labels), # unique classes 
+        #     y=training_data_labels # actual classes for all data
+        # )
 
-        elif task in ["los", "mp"]:
-            test_data = pd.read_csv(data_dir + task + "/test.csv").rename(
-                columns={"class": "labels"}
-            )
-            train_data = pd.read_csv(data_dir + task + "/train.csv").rename(
-                columns={"class": "labels"}
-            )
-            val_data = pd.read_csv(data_dir + task + "/val.csv").rename(
-                columns={"class": "labels"}
-            )
-            self.training_data = train_data
-            self.test_data = test_data
-            self.val_data = val_data
-            all_labels = list(train_data.labels.unique())
-            all_labels.sort()
-            label_idx = {v: k for k, v in enumerate(all_labels)}
-        else:
-            test_data = pd.read_csv(data_dir + task + "/test.csv").rename(
-                columns={"class": "labels"}
-            )
-            train_data = pd.read_csv(data_dir + task + "/train.csv").rename(
-                columns={"class": "labels"}
-            )
-            val_data = pd.read_csv(data_dir + task + "/val.csv").rename(
-                columns={"class": "labels"}
-            )
-            self.training_data = train_data
-            self.test_data = test_data
-            self.val_data = val_data
-            all_labels = list(train_data.labels.unique())
-            all_labels.sort()
-            
-            label_idx = {v: k for k, v in enumerate(all_labels)}
-            training_data_labels = [x for x in train_data.labels]
-            
+        #TODO: replace hardcoded value
+        # effective number of sample
+        ttl_data = 374253
+        counts = torch.tensor([ttl_data*0.1065, ttl_data*0.0216, ttl_data*0.8714, ttl_data*0.0003], dtype=torch.float)
+        counts += 1e-8
+        beta = 0.99
+        effective_num = 1.0 - torch.pow(beta, counts)
+        effective_num = effective_num / (1.0 - beta)
+        weights = 1.0 / effective_num
+        weights = weights / weights.sum() * len(counts)
 
-            # classes_weight = compute_class_weight(
-            #     class_weight="balanced",
-            #     classes=np.array(all_labels), # unique classes 
-            #     y=training_data_labels # actual classes for all data
-            # )
-
-            #TODO: replace hardcoded value
-            classes_weight = torch.tensor([0.002, 0.012, 0.0003, 0.675])
-            # counts = torch.tensor(class_counts, dtype=torch.float)
-            # # avoid division by zero
-            # counts = counts + 1e-8
-
-            # inv = 1.0 / counts
-            # self.inverse_class_freq = inv / inv.sum()
-
-
-
-            self.classes_weight = torch.tensor(classes_weight, dtype=torch.float32)
-            rounded = torch.round(self.classes_weight, decimals=2)
-            print(f"store classes_weight: {rounded}")
+        self.classes_weight = torch.tensor(weights, dtype=torch.float32)
+        rounded = torch.round(self.classes_weight, decimals=2)
+        print(f"store classes_weight: {rounded}")
 
         # build label index
         self.label_idx = label_idx
         self.batch_size = batch_size
         self.eval_batch_size = eval_batch_size
         self.tokenizer = AutoTokenizer.from_pretrained(tokenizer_name)
-        self.collator = ClassifcationCollator(self.tokenizer, task, max_seq_len)
+        self.collator = ClassifcationCollator(self.tokenizer, max_seq_len)
         self.num_workers = num_workers
         self.task = task
         self.sampling_strategy = sampling_strategy
@@ -255,21 +175,18 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
             self.training_data,
             label_lookup=self.label_idx,
             sampling_strategy=self.sampling_strategy,
-            task=self.task,
         )
         
         mimic_val = ClassificationDataset(
             self.val_data,
             label_lookup=self.label_idx,
             sampling_strategy=self.val_sampling_strategy,
-            task=self.task,
         )
 
         mimic_test = ClassificationDataset(
             self.test_data,
             label_lookup=self.label_idx,
             sampling_strategy=self.val_sampling_strategy,
-            task=self.task,
         )
         self.mimic_train = mimic_train
         self.mimic_val = mimic_val
@@ -282,7 +199,6 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
             self.mimic_train,
             batch_size=self.batch_size,
             collate_fn=self.collator,
-            #pin_memory=True,
             num_workers=self.num_workers,
             shuffle=True,
             persistent_workers=self.num_workers > 0,
@@ -293,7 +209,6 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
             self.mimic_val,
             batch_size=self.eval_batch_size,
             collate_fn=self.collator,
-            #pin_memory=True,
             num_workers=self.num_workers,
             persistent_workers=self.num_workers > 0,
         )
@@ -303,7 +218,6 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
             self.mimic_test,
             batch_size=self.eval_batch_size,
             collate_fn=self.collator,
-            #pin_memory=True,
             num_workers=self.num_workers,
             persistent_workers=self.num_workers > 0,
         )

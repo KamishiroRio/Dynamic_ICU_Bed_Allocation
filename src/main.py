@@ -20,11 +20,11 @@ if __name__ == "__main__":
     main()
 
     # load prediction
-    mode = ["val", "test", "train"]
-    model_path = os.path.join(os.getcwd(), "model_output", mode[0], "predictions.csv")
-    pred = pd.read_csv(model_path, index_col="hadm_id")
+    # mode = ["val", "test", "train"]
+    # model_path = os.path.join("./model_output", mode[0], "predictions.csv")
+    # pred = pd.read_csv(model_path, index_col="hadm_id")
 
-    misclassified_ratio(prediction=pred)
+    # misclassified_ratio(prediction=pred)
 
     
 
