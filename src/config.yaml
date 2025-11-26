@@ -1,7 +1,7 @@
 seed_everything: 42 
 
 trainer:
-  max_epochs: 100 
+  max_epochs: 50 
   
   callbacks:
     - class_path: lightning.pytorch.callbacks.EarlyStopping
@@ -15,7 +15,14 @@ trainer:
         monitor: 'Val/A_PREC'
         mode: 'max'
         save_top_k: 1
-        filename: 'best-auroc-{epoch:02d}-{step}'
+        filename: 'weighted-sampling-{epoch:02d}-{step}'
+  logger:
+    class_path: lightning.pytorch.loggers.CSVLogger
+    init_args:
+      # This creates a folder inside 'lightning_logs' (or default_root_dir)
+      save_dir: logs
+      # This creates a subfolder for this specific experiment run, which effectively names the results
+      version: 'focal_loss_inv_class_freq'
 
 model:
   # Parameters for BertClassificationModel
