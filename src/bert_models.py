@@ -61,8 +61,25 @@ class BertClassificationModel(pl.LightningModule):
         return logits
     
     def on_fit_start(self) -> None:
-        print(self.hparams)        
+        print(self.hparams)
+        if isinstance(self.logger, pl.loggers.WandbLogger):
+            self.logger.watch(self, log="all", log_freq=100)        
         return super().on_fit_start()
+    
+    def on_before_optimizer_step(self, optimizer):
+        # 1. Compute the L2 norm of all gradients
+        #    (We use max_norm=inf so it doesn't actually clip here, just measures)
+        grad_norm = torch.linalg.vector_norm(
+            torch.stack([torch.linalg.vector_norm(p.grad.detach(), 2) 
+                         for p in self.parameters() if p.grad is not None]), 
+            2
+        )
+        
+        # 2. Log it to W&B
+        self.log("Gradients/total_norm", grad_norm, on_step=True, prog_bar=True, logger=True)
+        
+        # 3. Call the parent method (required)
+        super().on_before_optimizer_step(optimizer)
 
     def training_step(self, batch, batch_idx):
         # print(f'training use class weight: {self.trainer.datamodule.classes_weight}')

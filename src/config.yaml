@@ -2,7 +2,10 @@ seed_everything: 42
 
 trainer:
   max_epochs: 50 
-  
+  log_every_n_steps: 1
+  gradient_clip_val: 1.0 # Temporarily disable clipping to see the real spikes
+  gradient_clip_algorithm: "norm"
+
   callbacks:
     - class_path: lightning.pytorch.callbacks.EarlyStopping
       init_args:
@@ -26,9 +29,10 @@ trainer:
     
     class_path: lightning.pytorch.loggers.WandbLogger
     init_args:
-      name: "effective_num_of_sample_ce"
+      name: "beta_0.9999_ce_random_sampling"
       save_dir: wandb/logs
       log_model: True
+
 
 model:
   num_classes: 4
@@ -45,5 +49,5 @@ model:
 data:
   batch_size: 50
   eval_batch_size: 50
-  sampling_strategy: 'weighted' 
+  sampling_strategy: 'random' 
   val_sampling_strategy: 'random'

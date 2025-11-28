@@ -39,7 +39,7 @@ class ClassifcationCollator:
             truncation=True,
             max_length=self.max_seq_len,
         )
-        
+
         input_ids = [torch.tensor(x) for x in tokenized["input_ids"]]
         attention_masks = [
             torch.tensor(x, dtype=torch.bool) for x in tokenized["attention_mask"]
@@ -101,7 +101,7 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
         eval_batch_size: int = 16,
         tokenizer_name: str = "microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract",
         num_workers: int = 8,
-        sampling_strategy: str = "weighted",
+        sampling_strategy: str = "random",
         val_sampling_strategy: str = "random",
         max_seq_len: int = 512,
     ):
@@ -143,14 +143,15 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
         # effective number of sample
         ttl_data = len(training_data_labels)
         counts = torch.tensor([label_counts[str(i)] for i in range(1, len(all_labels) + 1)], dtype=torch.float)
-        counts += 1e-8
-        beta = 0.99
-        effective_num = 1.0 - torch.pow(beta, counts)
-        effective_num = effective_num / (1.0 - beta)
+        print(f'Total training data: {ttl_data}\nClass counts: {counts}')
+
+        beta = 0.9999
+        effective_num = (1.0 - torch.pow(beta, counts))/ (1.0 - beta)
+
         weights = 1.0 / effective_num
         weights = weights / weights.sum() * len(counts)
 
-        self.classes_weight = torch.tensor(weights, dtype=torch.float32)
+        self.classes_weight = weights.float()
         rounded = torch.round(self.classes_weight, decimals=2)
         print(f"store classes_weight: {rounded}")
 
