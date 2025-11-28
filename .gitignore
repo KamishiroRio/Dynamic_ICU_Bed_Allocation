@@ -5,3 +5,6 @@ __pycache__/
 .DS_Store
 lightning_logs/
 *.json
+*.csv
+wandb/
+*.png

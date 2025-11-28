@@ -6,11 +6,9 @@ import lightning.pytorch as pl
 from sklearn.utils import compute_class_weight
 import torch
 from torch.utils.data import DataLoader
-from transformers import AutoTokenizer, DistilBertTokenizerFast
+from transformers import AutoTokenizer
 import numpy as np
-import ast
 import pandas as pd
-import pickle
 import os
 
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
