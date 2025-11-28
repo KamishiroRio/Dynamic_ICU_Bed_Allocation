@@ -30,6 +30,12 @@
 - run `create_pr_data_csv` function in `data_utils.py`. This should generate 3 files: train.csv/val.csv/test.csv under `pr/` directory
 
 
-## Train model
+## How to run
+before running, make sure to navigate into `src/`
+
+### Training
 `python main.py fit --config config.yaml`
 
+### Testing
+##TODO: use gdown
+`python main.py test --ckpt_path "../checkpoint/model_best.ckpt" --config config.yaml`

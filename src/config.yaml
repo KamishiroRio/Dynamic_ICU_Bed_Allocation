@@ -3,14 +3,14 @@ seed_everything: 42
 trainer:
   max_epochs: 50 
   log_every_n_steps: 1
-  gradient_clip_val: 1.0 # Temporarily disable clipping to see the real spikes
+  gradient_clip_val: 1.0 
   gradient_clip_algorithm: "norm"
 
   callbacks:
     - class_path: lightning.pytorch.callbacks.EarlyStopping
       init_args:
         monitor: 'Val/A_PREC'
-        patience: 5
+        patience: 3
         mode: 'max'
         
     - class_path: lightning.pytorch.callbacks.ModelCheckpoint

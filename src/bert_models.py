@@ -115,7 +115,7 @@ class BertClassificationModel(pl.LightningModule):
         logits = torch.cat([x["logits"] for x in self.test_output_list])
         labels = torch.cat([x["labels"] for x in self.test_output_list]).int().to(device)
         probs = torch.cat([x["probs"] for x in self.test_output_list])
-        ids = torch.cat([x["hadm_ids"] for x in self.val_output_list]).cpu()
+        ids = torch.cat([x["hadm_ids"] for x in self.test_output_list]).cpu()
 
 
         _, labels = torch.max(labels, dim=1)
@@ -233,7 +233,7 @@ class BertClassificationModel(pl.LightningModule):
         df.set_index("hadm_id")
 
         # Save CSV
-        output_dir = f"./model_output/{dataset_name}"
+        output_dir = f"../model_output/{dataset_name}"
         self.filename = ""
         try:
      
