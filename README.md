@@ -3,9 +3,6 @@
 - `source .venv/bin/activate`
 - `pip install -r requirements.txt`
 
-## Train model
-python main.py fit --config config.yaml
-
 # File structure:
 ## Structure
 
@@ -19,23 +16,20 @@ python main.py fit --config config.yaml
     - datamodule.py
     - custom_metrics.py
   - dataset/
-    - ed/
     - hosp/
         - transfers.csv.gz
+        - admissions.csv.gz
     - note/
         - discharge.csv
+    - pr/
   - requirements.txt
 
-
 ## To create csv file for training:
-- go into src/utils/data_utils
-- run `create_pr_data_csv` function in `data_utils.py`
+- make sure `dataset/` directory contains necessary files and is structured as above
+- navigate into `src/utils/`
+- run `create_pr_data_csv` function in `data_utils.py`. This should generate 3 files: train.csv/val.csv/test.csv under `pr/` directory
 
-utils/data_utils.py contains the scripts to pre-process MIMIC-IV into the task specific datasets.
-bert_models.py contains the trainable BERT models for each task.
-datamodule.py contains the data loading pipeline.
-Execute main.py to train.
 
-## hosp/admissions tabl cols
+## Train model
+`python main.py fit --config config.yaml`
 
-'subject_id', 'admittime', 'dischtime', 'deathtime', 'admission_type', 'admit_provider_id', 'admission_location', 'discharge_location', 'insurance', 'language', 'marital_status', 'race', 'edregtime', 'edouttime', 'hospital_expire_flag'
