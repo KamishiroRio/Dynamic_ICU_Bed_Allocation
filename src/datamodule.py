@@ -30,10 +30,7 @@ class ClassifcationCollator:
 
     def __call__(self, data):
         admission_notes = [x["text"] for x in data]
-
         labels = torch.stack([x["labels"] for x in data])
-
-      
         hadm_ids = torch.tensor([x["hadm_id"] for x in data])
 
         tokenized = self.tokenizer(
@@ -42,34 +39,26 @@ class ClassifcationCollator:
             truncation=True,
             max_length=self.max_seq_len,
         )
+        
         input_ids = [torch.tensor(x) for x in tokenized["input_ids"]]
         attention_masks = [
             torch.tensor(x, dtype=torch.bool) for x in tokenized["attention_mask"]
         ]
         lengths = torch.tensor([len(x) for x in input_ids])
-        # TODO: Hotfix hack for DisitlBertTokenizer 🤢 
-        token_type_ids = (
-            [torch.tensor(x) for x in tokenized["token_type_ids"]]
-            if self.tokenizer.__class__ != DistilBertTokenizerFast
-            else []
-        )
+      
         input_ids = torch.nn.utils.rnn.pad_sequence(
             input_ids, batch_first=True, padding_value=self.tokenizer.pad_token_id
         )
         attention_masks = torch.nn.utils.rnn.pad_sequence(
             attention_masks, batch_first=True, padding_value=0
         )
-        if token_type_ids != []:
-            token_type_ids = torch.nn.utils.rnn.pad_sequence(
-                token_type_ids, batch_first=True
-            )
+     
 
         tokens = [x.tokens for x in tokenized.encodings]
         return {
             "input_ids": input_ids,
             "attention_mask": attention_masks,
             "labels": labels,
-            "token_type_ids": token_type_ids,
             "lengths": lengths,
             "tokens": tokens,
             "hadm_ids": hadm_ids
@@ -135,6 +124,13 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
         
         label_idx = {v: k for k, v in enumerate(all_labels)}
         training_data_labels = [x for x in train_data.labels]
+
+        label_counts = {}
+        for l in training_data_labels:
+            k = str(l)
+            if k not in label_counts: label_counts[k] = 0
+            label_counts[k] += 1
+        
         
         # sklearn util
         # classes_weight = compute_class_weight(
@@ -143,10 +139,10 @@ class MIMICClassificationDataModule(pl.LightningDataModule):
         #     y=training_data_labels # actual classes for all data
         # )
 
-        #TODO: replace hardcoded value
+
         # effective number of sample
-        ttl_data = 374253
-        counts = torch.tensor([ttl_data*0.1065, ttl_data*0.0216, ttl_data*0.8714, ttl_data*0.0003], dtype=torch.float)
+        ttl_data = len(training_data_labels)
+        counts = torch.tensor([label_counts[str(i)] for i in range(1, len(all_labels) + 1)], dtype=torch.float)
         counts += 1e-8
         beta = 0.99
         effective_num = 1.0 - torch.pow(beta, counts)

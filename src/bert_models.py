@@ -1,21 +1,13 @@
-from typing import Optional, Dict, Any, List, Union
 import os
-from custom_metrics import PR_AUC
 import lightning.pytorch as pl
 import torch
-import torchmetrics
-from torchmetrics.functional.classification.auroc import _multilabel_auroc_compute
 from torchmetrics.functional.classification import auroc as auroc_f
 from torchmetrics.functional.classification import average_precision, accuracy
 from torchmetrics.classification import MulticlassAveragePrecision
 import transformers
-from transformers import AutoModelForSequenceClassification, BertForSequenceClassification, BertModel, AutoModel
-from torchmetrics.functional.retrieval import retrieval_recall, retrieval_precision
+from transformers import AutoModel
 import torch.nn.functional as F
-import numpy as np
 import pandas as pd
-import json
-from lightning.pytorch.callbacks import ModelCheckpoint
 
 from loss import FocalLoss
 
