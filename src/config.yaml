@@ -23,6 +23,12 @@ trainer:
       save_dir: logs
       # This creates a subfolder for this specific experiment run, which effectively names the results
       version: 'effective_num_of_sample_ce'
+    
+    class_path: lightning.pytorch.loggers.WandbLogger
+    init_args:
+      name: "effective_num_of_sample_ce"
+      save_dir: wandb/logs
+      log_model: True
 
 model:
   num_classes: 4
