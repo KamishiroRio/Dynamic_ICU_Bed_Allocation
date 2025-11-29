@@ -21,7 +21,8 @@ class BertClassificationModel(pl.LightningModule):
                  weight_decay,
                  optimizer_name,
                  criterion_name,
-                 freeze_bert
+                 freeze_bert,
+                 label_smoothing
                  ):
         super().__init__()
         self.save_hyperparameters()
@@ -41,6 +42,7 @@ class BertClassificationModel(pl.LightningModule):
         self.running_allocated_memory = 0
         self.running_reserved_memory = 0
         self.best_score = 0
+        self.label_smoothing = label_smoothing
         self.a_prec_list = []
         self.a_prec_metric = MulticlassAveragePrecision(num_classes=self.num_classes, average='none') # for plotting score for each class
         self.criterion_name = criterion_name
@@ -62,24 +64,29 @@ class BertClassificationModel(pl.LightningModule):
     
     def on_fit_start(self) -> None:
         print(self.hparams)
+        self.a_prec_list.clear()
+        self.val_output_list.clear()
+        self.a_prec_metric.reset()
+
         if isinstance(self.logger, pl.loggers.WandbLogger):
             self.logger.watch(self, log="all", log_freq=100)        
         return super().on_fit_start()
     
-    def on_before_optimizer_step(self, optimizer):
-        # 1. Compute the L2 norm of all gradients
-        #    (We use max_norm=inf so it doesn't actually clip here, just measures)
-        grad_norm = torch.linalg.vector_norm(
-            torch.stack([torch.linalg.vector_norm(p.grad.detach(), 2) 
-                         for p in self.parameters() if p.grad is not None]), 
-            2
-        )
+    # Optional: to log total gradient 
+    # def on_before_optimizer_step(self, optimizer):
+    #     # 1. Compute the L2 norm of all gradients
+    #     #    (We use max_norm=inf so it doesn't actually clip here, just measures)
+    #     grad_norm = torch.linalg.vector_norm(
+    #         torch.stack([torch.linalg.vector_norm(p.grad.detach(), 2) 
+    #                      for p in self.parameters() if p.grad is not None]), 
+    #         2
+    #     )
         
-        # 2. Log it to W&B
-        self.log("Gradients/total_norm", grad_norm, on_step=True, prog_bar=True, logger=True)
+    #     # 2. Log it to W&B
+    #     self.log("Gradients/total_norm", grad_norm, on_step=True, prog_bar=True, logger=True)
         
-        # 3. Call the parent method (required)
-        super().on_before_optimizer_step(optimizer)
+    #     # 3. Call the parent method (required)
+    #     super().on_before_optimizer_step(optimizer)
 
     def training_step(self, batch, batch_idx):
         # print(f'training use class weight: {self.trainer.datamodule.classes_weight}')
@@ -94,7 +101,10 @@ class BertClassificationModel(pl.LightningModule):
         if self.is_focal:
             loss = self.criterion(logits, labels)
         else:
-            loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
+            loss = F.cross_entropy(logits, labels, 
+                                    weight=self.trainer.datamodule.classes_weight.to(device),
+                                    label_smoothing=(0.1 if self.label_smoothing else 0.0),
+                                   )
             
         self.log("Train/Loss", loss)
         return loss
@@ -128,7 +138,7 @@ class BertClassificationModel(pl.LightningModule):
         if self.is_focal:
             loss = self.criterion(logits, labels)
         else:
-            loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
+            loss = F.cross_entropy(logits, labels)
 
         if mean_precision_ > self.best_score: # type: ignore
             self._store_pred(ids=ids, labels=labels, probs=probs, dataset_name="test")
@@ -173,7 +183,12 @@ class BertClassificationModel(pl.LightningModule):
         if self.is_focal:
             loss = self.criterion(logits, labels)
         else:
-            loss = F.cross_entropy(logits, labels, weight=self.trainer.datamodule.classes_weight.to(device))
+            loss = F.cross_entropy(logits, labels)
+
+        if self.trainer.sanity_checking:
+            print("Sanity check passed. Discarding metrics.")
+            self.val_output_list.clear()
+            return 
 
         
         if mean_precision > self.best_score:
@@ -256,7 +271,8 @@ class BertClassificationModel(pl.LightningModule):
         if not len(self.a_prec_list): return
         fig, ax = self.a_prec_metric.plot(self.a_prec_list)
 
-        ax.set_title("Average Precision per Class")
+        ax.set_title("A_PREC per class")
+        ax.set_xlabel("Epoch")
         fig.savefig(f"{self.filename}_ap_plot.png")
         return
     
