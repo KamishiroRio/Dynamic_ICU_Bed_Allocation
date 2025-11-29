@@ -18,18 +18,18 @@ trainer:
         monitor: 'Val/A_PREC'
         mode: 'max'
         save_top_k: 1
-        filename: 'weighted-sampling-{epoch:02d}-{step}'
+        filename: '{epoch:02d}-{step}'
   logger:
     class_path: lightning.pytorch.loggers.CSVLogger
     init_args:
       # This creates a folder inside 'lightning_logs' (or default_root_dir)
       save_dir: logs
       # This creates a subfolder for this specific experiment run, which effectively names the results
-      version: 'effective_num_of_sample_ce'
+      version: 'nostra_weight_noclip'
     
     class_path: lightning.pytorch.loggers.WandbLogger
     init_args:
-      name: "beta_0.9999_ce_random_sampling"
+      name: "nostra_weight_noclip"
       save_dir: wandb/logs
       log_model: True
 
@@ -44,6 +44,7 @@ model:
   num_training_steps: 50000
   weight_decay: 0.01
   freeze_bert: true
+  label_smoothing: false
 
 
 data:
