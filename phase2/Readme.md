@@ -1,13 +1,18 @@
-## Data preprocess
-Execute the preprocess_data.py
-
-It will transform the prediction.csv from model_output\validation to phase2\stage2_input.csv
+## Data Preprocessing
+Run `preprocess_data.py` to prepare the data.
+This script transforms the raw prediction file from `model_output/val/predictions.csv` into the input format required for Stage 2 at `phase2/stage2_input.csv`.
 
 ## Execution
-Execute the stage2_train_v6.py file directly.
+Run the training script `stage2_train_v6.py` directly.
 
-If you need to change the parameters, please change them in the same file.
+### Configuration
+Parameters can be modified directly within the `stage2_train_v6.py` file.
 
-The stage2_train_v6.py will directly output two .png files including loss_breakdown and figure_threshold and a table with datas including in stage2_v6_performance within your terminal.
+### Outputs
+Upon execution, the script will generate:
+1.  **Visualizations:** Two `.png` files (`loss_breakdown_v6.png` and `combined_theta_trend_v6.png`).
+2.  **Metrics:** A performance table displayed in the terminal.
 
-$ python3 [the .py file you want to execute]
+### Command
+```bash
+python3 stage2_train_v6.py
