@@ -10,9 +10,13 @@ Parameters can be modified directly within the `stage2_train_v6.py` file.
 
 ### Outputs
 Upon execution, the script will generate:
-1.  **Visualizations:** Two `.png` files (`loss_breakdown_v6.png` and `combined_theta_trend_v6.png`).
+1.  **Visualizations:** Two `.png` files (`loss_breakdown_v6.png` and `figure_threshold.png`).
 2.  **Metrics:** A performance table displayed in the terminal.
 
 ### Command
 ```bash
 python3 stage2_train_v6.py
+```
+
+### Others
+combined_theta_trend_v6.png represents the output of the Stage 2 model trained on input from a Stage 1 model without class re-weighting or gradient clipping.
