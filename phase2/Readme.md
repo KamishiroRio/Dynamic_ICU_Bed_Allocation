@@ -1,5 +1,5 @@
 ## Execution
-Execute the .py file directly.
+Execute the stage2_train_v6.py file directly.
 
 If you need to change the parameters, please change them in the .py file.
 
