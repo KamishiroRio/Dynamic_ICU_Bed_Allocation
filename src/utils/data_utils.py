@@ -201,19 +201,28 @@ def create_patient_routing(transfers, notes, output_path):
     X = routing_notes["text"]
     y = routing_notes["class"]
 
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.3, random_state=42
+    X_train, X_temp, y_train, y_temp = train_test_split(
+        X, y, test_size=0.3, random_state=42, 
+    )
+
+    X_val, X_test, y_val, y_test = train_test_split(
+        X_temp, y_temp, test_size=0.5, random_state=42, 
     )
 
     train_df = pd.DataFrame({"text": X_train, "class": y_train})
+    val_df = pd.DataFrame({"text": X_val, "class": y_val})
     test_df = pd.DataFrame({"text": X_test, "class": y_test})
-
-    test_df, val_df = np.array_split(test_df, 2)
 
     os.makedirs(output_path, exist_ok=True)
     train_df.to_csv(os.path.join(output_path, "train.csv"), index=True)
     test_df.to_csv(os.path.join(output_path, "test.csv"), index=True)
     val_df.to_csv(os.path.join(output_path, "val.csv"), index=True)
+
+    for name, df in [("Train", train_df), ("Val", val_df), ("Test", test_df)]:
+        print(f"--- {name} Set ---")
+        print(f"Total Rows: {len(df)}")
+        print("Class Counts:")
+        print(df["class"].value_counts()) # Shows counts for 0, 1, 2, 3
 
     return 
 
